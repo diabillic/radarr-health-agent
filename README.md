@@ -35,14 +35,14 @@ Allowed Hosts** is empty, which the agent reports like any other warning. Either
 ## LLM diagnosis (OpenCode Go)
 
 Set `OPENCODE_API_KEY` (from the [OpenCode console](https://opencode.ai/console), Go plan) to
-enable. Unresolved findings go to `OPENCODE_MODEL` (default `glm-5.2`) through OpenCode Go's
+enable. Unresolved findings go to `OPENCODE_MODEL` (default `glm-5.3`) through OpenCode Go's
 OpenAI-compatible endpoint `https://opencode.ai/inference/go/openai/v1/chat/completions`, with
 read-only tools: health, queue, manual-import candidates, recent logs, import lists, and root
 folders / remote path mappings / download clients / disk space. Secrets are redacted before
 anything is sent. The same issue set is only escalated once per `ESCALATE_COOLDOWN_HOURS`, so a
 persistent warning costs one diagnosis a day, not one per cycle.
 
-The model must be one Go serves over **Chat Completions** (e.g. `glm-5.2`, `glm-5.3`, `kimi-k3`,
+The model must be one Go serves over **Chat Completions** (e.g. `glm-5.3`, `glm-5.3`, `kimi-k3`,
 `deepseek-v4-pro`, `mimo-v2.6-pro`); Responses-API and Anthropic-Messages models on Go won't
 work with this client. List models: `curl https://opencode.ai/inference/go/v1/models`.
 

@@ -50,7 +50,7 @@ class Config:
 
     # LLM diagnosis via OpenCode Go (OpenAI-compatible Chat Completions)
     opencode_api_key: str = ""
-    opencode_model: str = "glm-5.2"
+    opencode_model: str = "glm-5.3"
     opencode_base_url: str = "https://opencode.ai/inference/go/openai/v1"
     llm_actions: bool = False
     escalate_cooldown_hours: int = 24
@@ -94,7 +94,7 @@ class Config:
             remove_rejected=_bool("REMOVE_REJECTED", True),
             trakt_retry_hours=_int("TRAKT_RETRY_HOURS", 6),
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
-            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.2",
+            opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",
             opencode_base_url=os.environ.get("OPENCODE_BASE_URL", "").strip() or "https://opencode.ai/inference/go/openai/v1",
             llm_actions=_bool("LLM_ACTIONS", False),
             escalate_cooldown_hours=_int("ESCALATE_COOLDOWN_HOURS", 24),
