@@ -45,8 +45,14 @@ class Notifier:
                      fixed_heading="🧪 Would fix (dry run)" if self.dry_run else "✅ Fixed")
         body = msg.markdown()
         log.info("%s\n%s", msg.title, body)
-        delivered = bool(self.bot_url and push_alert(self.bot_url, self.bot_token, "radarr", msg.title, body, fresh,
-                                                     diagnosis)) or self.outbox.send(msg)
+        bot_ok = bool(self.bot_url and push_alert(self.bot_url, self.bot_token, "radarr", msg.title, body, fresh,
+                                                     diagnosis))
+        if bot_ok:
+            delivered = True
+        elif self.bot_url:  # bot failed: only a real fallback target counts, not "no targets"
+            delivered = len(self.outbox) > 0 and self.outbox.send(msg)
+        else:
+            delivered = self.outbox.send(msg)
         if not delivered:
             self.unsent, self.unsent_diagnosis = [f for f in fresh if f.resolved], diagnosis
             return

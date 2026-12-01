@@ -12,6 +12,20 @@ class RadarrError(RuntimeError):
     pass
 
 
+def _require_int_id(value: Any, name: str) -> int:
+    """Validate that an API identifier is a strictly positive int (rejecting bool)."""
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    return value
+
+
+def _require_bool(value: Any, name: str) -> bool:
+    """Validate that a flag is an explicit bool."""
+    if type(value) is not bool:
+        raise ValueError(f"{name} must be a boolean, got {value!r}")
+    return value
+
+
 class Radarr:
     def __init__(self, base_url: str, api_key: str, timeout: float = 30.0):
         self.base = base_url.rstrip("/") + "/api/v3"
@@ -62,6 +76,7 @@ class Radarr:
         return self._req("GET", "/importlist") or []
 
     def import_list(self, list_id: int) -> dict:
+        list_id = _require_int_id(list_id, "list_id")
         return self._req("GET", f"/importlist/{list_id}")
 
     def manual_import_candidates(self, download_id: str) -> list[dict]:
@@ -104,14 +119,19 @@ class Radarr:
     # --- write ---
 
     def update_import_list(self, resource: dict, force: bool = True) -> dict:
+        if not isinstance(resource, dict):
+            raise ValueError("resource must be a dict")
+        list_id = _require_int_id(resource.get("id"), "resource['id']")
+        force = _require_bool(force, "force")
         return self._req(
-            "PUT", f"/importlist/{resource['id']}", params={"forceSave": str(force).lower()}, json=resource
+            "PUT", f"/importlist/{list_id}", params={"forceSave": str(force).lower()}, json=resource
         )
 
     def command(self, name: str, **body: Any) -> dict:
         return self._req("POST", "/command", json={"name": name, **body})
 
     def wait_command(self, command_id: int, timeout: float = 180.0) -> dict:
+        command_id = _require_int_id(command_id, "command_id")
         deadline = time.monotonic() + timeout
         while True:
             cmd = self._req("GET", f"/command/{command_id}")
@@ -124,6 +144,10 @@ class Radarr:
     def remove_queue_item(
         self, queue_id: int, *, remove_from_client: bool, blocklist: bool, skip_redownload: bool
     ) -> None:
+        queue_id = _require_int_id(queue_id, "queue_id")
+        remove_from_client = _require_bool(remove_from_client, "remove_from_client")
+        blocklist = _require_bool(blocklist, "blocklist")
+        skip_redownload = _require_bool(skip_redownload, "skip_redownload")
         self._req(
             "DELETE",
             f"/queue/{queue_id}",

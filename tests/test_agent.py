@@ -400,6 +400,11 @@ def test_bus_mcp_endpoint_end_to_end(tmp_path):
         assert again["status"] == "refused"  # single use
         assert _rpc(url, "s3cret", "tools/call", {"name": "boom", "arguments": {}}).json()["result"]["isError"]
         assert _rpc(url, "s3cret", "tools/call", {"name": "get_queue", "arguments": {"x": 1}}).json()["result"]["isError"]
+        assert _rpc(url, "s3cret", "tools/call", {"name": "remove_queue_item", "arguments": {"queue_id": "7"}}).json()["result"]["isError"]
+        assert not approvals._pending
+        import requests
+        assert requests.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                             headers={"Authorization": "s3cret"}, timeout=5).status_code == 401
         assert "error" in _rpc(url, "s3cret", "tools/call", {"name": "nope"}).json()
         assert _rpc(url, "s3cret", "agent_run_check").json()["error"]["code"] == -32601
         _rpc(url, "s3cret", "tools/call", {"name": "agent_run_check", "arguments": {}})
@@ -423,7 +428,7 @@ def test_alerts_go_to_bot_first_then_fall_back(tmp_path, monkeypatch):
     sent, pushed = [], []
     st = State(str(tmp_path / "s.json"))
     n = notify.Notifier([], 12, st, bot_url="http://bot:8766/alert", bot_token="t")
-    n.outbox = type("O", (), {"send": lambda s, msg: sent.append(msg.title) or True})()
+    n.outbox = type("O", (), {"send": lambda s, msg: sent.append(msg.title) or True, "__len__": lambda s: 1})()
     monkeypatch.setattr(notify, "push_alert", lambda *a: pushed.append(a[2:5]) or True)
     n.send([Finding("k1", "broken", "error")])
     assert len(pushed) == 1 and pushed[0][0] == "radarr" and sent == []
@@ -524,3 +529,300 @@ def test_undelivered_digest_is_retried(tmp_path):
     assert len(sent) == 2 and "removed a stalled download" in sent[1] and "diagnosis text" in sent[1]
     n.send([stuck])
     assert len(sent) == 2  # delivered: nothing is repeated
+
+
+# --- P0 security hardening tests ---
+
+def test_remove_queue_item_rejects_path_traversal_and_bool(tmp_path):
+    from radarr_agent.radarr import Radarr
+
+    calls = []
+
+    class FakeResp:
+        status_code = 200
+        content = b'{"status": "completed"}'
+
+        def json(self):
+            return {"status": "completed"}
+
+    client = Radarr("http://radarr:7878", "k")
+
+    def spy_request(method, url, **kw):
+        calls.append((method, url, kw))
+        return FakeResp()
+
+    client.session.request = spy_request
+
+    for bad_id in ("../movie/1?deleteFiles=true", "1", 0, -5, True, False, 1.5, None):
+        with pytest.raises(ValueError):
+            client.remove_queue_item(bad_id, remove_from_client=True, blocklist=False, skip_redownload=True)
+        with pytest.raises(ValueError):
+            client.import_list(bad_id)
+        with pytest.raises(ValueError):
+            client.update_import_list({"id": bad_id, "fields": []})
+        with pytest.raises(ValueError):
+            client.wait_command(bad_id)
+
+    for bad_kw in (
+        {"remove_from_client": "true", "blocklist": False, "skip_redownload": True},
+        {"remove_from_client": True, "blocklist": "false", "skip_redownload": True},
+        {"remove_from_client": True, "blocklist": 1, "skip_redownload": True},
+        {"remove_from_client": True, "blocklist": False, "skip_redownload": 0},
+    ):
+        with pytest.raises(ValueError):
+            client.remove_queue_item(7, **bad_kw)
+
+    assert calls == []
+
+    client.remove_queue_item(7, remove_from_client=True, blocklist=False, skip_redownload=True)
+    client.import_list(3)
+    client.update_import_list({"id": 3, "fields": []})
+    client.wait_command(5)
+    assert [c[0] for c in calls] == ["DELETE", "GET", "PUT", "GET"]
+    assert calls[0][1] == "http://radarr:7878/api/v3/queue/7"
+
+    calls.clear()
+    for dry in (True, False):
+        tools = {t.name: t for t in _build_tools(client, cfg(tmp_path, llm_actions=True, dry_run=dry))}
+        for bad_id in ("../movie/1?deleteFiles=true", 0, -5, True):
+            with pytest.raises(ValueError):
+                tools["remove_queue_item"].fn(bad_id, False, True)
+        with pytest.raises(ValueError):
+            tools["remove_queue_item"].fn(7, "false", True)
+        with pytest.raises(ValueError):
+            tools["remove_queue_item"].fn(7, False, "true")
+        with pytest.raises(ValueError):
+            tools["get_recent_logs"].fn(level="warn", count=True)
+        with pytest.raises(ValueError):
+            tools["get_recent_logs"].fn(level="warn", count=0)
+    assert calls == []
+
+    tools = {t.name: t for t in _build_tools(client, cfg(tmp_path, llm_actions=True, dry_run=False))}
+    out = tools["remove_queue_item"].fn(7, False, True)
+    assert "Done:" in out and len(calls) == 1
+
+    llm = ScriptedLLM([
+        {"finish_reason": "tool_calls", "message": {"role": "assistant", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {
+                "name": "remove_queue_item",
+                "arguments": '{"queue_id": "../movie/1", "blocklist": false, "search_again": true}',
+            }},
+        ]}},
+        {"finish_reason": "stop", "message": {"role": "assistant", "content": "aborted"}},
+    ])
+    assert run_agent(llm, list(tools.values()), "p") == "aborted"
+    assert "invalid arguments" in llm.sent[1][-1]["content"]
+
+
+def test_bus_rejects_negative_content_length_and_wrong_arg_types():
+    import io
+    from radarr_agent.bus import Approvals, BusTool, MAX_BODY, make_handler, schema
+
+    class _Buf(io.BytesIO):
+        def close(self):
+            pass
+
+    class FakeSock:
+        def __init__(self, raw: bytes):
+            self._r = io.BytesIO(raw)
+            self._w = _Buf()
+            self.timeouts = []
+
+        def settimeout(self, t):
+            self.timeouts.append(t)
+
+        def makefile(self, mode, *a, **kw):
+            return self._r if "r" in mode else self._w
+
+        def sendall(self, data):
+            self._w.write(data)
+
+    def call_handler(handler_cls, raw_req: bytes):
+        sock = FakeSock(raw_req)
+        handler_cls(sock, ("127.0.0.1", 12345), None)
+        raw_resp = sock._w.getvalue().decode("utf-8")
+        head, _, body = raw_resp.partition("\r\n\r\n")
+        status = int(head.splitlines()[0].split()[1])
+        return status, (json.loads(body) if body else None), sock.timeouts
+
+    def post_req(body_bytes: bytes, *, auth: str = "Bearer s3cret", content_length: str | None = None):
+        cl = str(len(body_bytes)) if content_length is None else content_length
+        headers = (
+            f"POST /mcp HTTP/1.1\r\n"
+            f"Host: localhost\r\n"
+            f"Connection: close\r\n"
+            f"Authorization: {auth}\r\n"
+            f"Content-Length: {cl}\r\n\r\n"
+        ).encode("utf-8")
+        return headers + body_bytes
+
+    ran = []
+    sent = []
+    approvals = Approvals("radarr", [])
+    approvals.outbox = FakeOutbox(sent)
+
+    remove_tool = BusTool(
+        "remove_queue_item",
+        "remove",
+        schema({"queue_id": {"type": "integer"}, "blocklist": {"type": "boolean"}}, ["queue_id", "blocklist"]),
+        lambda queue_id, blocklist: ran.append(("remove", queue_id, blocklist)) or "removed",
+        read_only=False,
+    )
+    typed_tool = BusTool(
+        "typed_read",
+        "check all schema types",
+        schema(
+            {
+                "i": {"type": "integer"},
+                "b": {"type": "boolean"},
+                "s": {"type": "string"},
+                "a": {"type": "array", "items": {"type": "string"}},
+                "o": {"type": "object"},
+            },
+            ["i", "b", "s", "a", "o"],
+        ),
+        lambda i, b, s, a, o: ran.append(("typed", i, b, s, a, o)) or "ok",
+        read_only=True,
+    )
+    tools = {t.name: t for t in (remove_tool, typed_tool)}
+    H = make_handler("s3cret", tools, "radarr-agent", "1.0", approvals)
+
+    status, _, timeouts = call_handler(H, post_req(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()))
+    assert status == 200 and timeouts == [30]
+
+    for bad_auth in ("s3cret", "Basic s3cret", "Token s3cret"):
+        status, _, _ = call_handler(H, post_req(b"{}", auth=bad_auth))
+        assert status == 401
+
+    for bad_cl in ("-1", "abc"):
+        status, body, _ = call_handler(H, post_req(b"{}", content_length=bad_cl))
+        assert status == 400 and "error" in body
+    status, _, _ = call_handler(H, post_req(b"", content_length=str(MAX_BODY + 1)))
+    assert status == 413
+
+    status, body, _ = call_handler(H, post_req(b"[]"))
+    assert status == 400 and "error" in body
+
+    status, body, _ = call_handler(
+        H, post_req(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "remove_queue_item", "arguments": []}}).encode())
+    )
+    assert status == 200 and "error" in body
+    assert not approvals._pending and not sent and not ran
+
+    for bad_args in (
+        {"queue_id": "7", "blocklist": False},
+        {"queue_id": True, "blocklist": False},
+        {"queue_id": 7, "blocklist": "false"},
+        {"queue_id": 7},
+    ):
+        status, body, _ = call_handler(
+            H, post_req(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "remove_queue_item", "arguments": bad_args}}).encode())
+        )
+        assert status == 200 and body["result"]["isError"] is True
+        assert not approvals._pending and not sent and not ran
+
+    for bad_args in ({"queue_id": "7", "blocklist": False}, {"queue_id": True, "blocklist": False}):
+        with pytest.raises(ValueError):
+            approvals.handle(remove_tool, bad_args)
+        with pytest.raises(ValueError):
+            approvals.request(remove_tool, bad_args)
+    assert not approvals._pending and not sent and not ran
+
+    valid_args = {"i": 1, "b": True, "s": "dl1", "a": ["x"], "o": {"k": 1}}
+    for field, bad_val in [("i", "1"), ("i", True), ("b", 1), ("s", 123), ("a", "x"), ("a", [1]), ("o", [])]:
+        bad = dict(valid_args, **{field: bad_val})
+        status, body, _ = call_handler(
+            H, post_req(json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "typed_read", "arguments": bad}}).encode())
+        )
+        assert status == 200 and body["result"]["isError"] is True
+    assert ran == []
+
+    status, body, _ = call_handler(
+        H, post_req(json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "typed_read", "arguments": valid_args}}).encode())
+    )
+    assert status == 200 and body["result"]["isError"] is False and len(ran) == 1
+
+    lock_free_during_notify = []
+
+    class LockCheckOutbox(FakeOutbox):
+        def send(self, msg):
+            acquired = approvals._lock.acquire(blocking=False)
+            lock_free_during_notify.append(acquired)
+            if acquired:
+                approvals._lock.release()
+            return super().send(msg)
+
+    approvals.outbox = LockCheckOutbox(sent)
+    req = approvals.request(remove_tool, {"queue_id": 7, "blocklist": True})
+    code = sent[-1][0].split()[-1]
+    wrong = "000000" if code != "000000" else "111111"
+    approvals.confirm(req["action_id"], wrong)
+    approvals.confirm(req["action_id"], wrong)
+    res = approvals.confirm(req["action_id"], wrong)
+    assert "cancelled" in res["reason"] and lock_free_during_notify[-1] is True
+
+    approvals.outbox = FakeOutbox(sent)
+    sent.clear()
+    for n in range(1, 51):
+        r = approvals.request(remove_tool, {"queue_id": n, "blocklist": False})
+        assert r["status"] == "approval_required"
+    assert len(approvals._pending) == 50 and len(sent) == 50
+    overflow = approvals.request(remove_tool, {"queue_id": 51, "blocklist": False})
+    assert overflow["status"] == "refused" and len(approvals._pending) == 50 and len(sent) == 50
+    first_id = next(iter(approvals._pending))
+    approvals._pending[first_id].expires = 0
+    repl = approvals.request(remove_tool, {"queue_id": 52, "blocklist": False})
+    assert repl["status"] == "approval_required" and len(approvals._pending) == 50
+
+
+# --- P1 hardening: escalation marking, deadline, error wrapper, notify fallback, prompt ---
+
+def test_escalate_marks_only_when_diagnosis_returned(tmp_path, monkeypatch):
+    from radarr_agent import escalate as esc
+    from radarr_agent.findings import Finding
+    c = cfg(tmp_path, opencode_api_key="k")
+    st = State(c.state_path)
+    pending = [Finding("k", "x", escalate=True)]
+    fp = esc._fingerprint(pending)
+    monkeypatch.setattr(esc, "OpenCodeGo", lambda c: None)
+    monkeypatch.setattr(esc, "run_agent", lambda *a: None)
+    assert esc.escalate(object(), st, c, pending) is None
+    assert not st.within("escalated", fp, 24)
+    monkeypatch.setattr(esc, "run_agent", lambda *a: "diagnosis")
+    assert esc.escalate(object(), st, c, pending) == "diagnosis"
+    assert st.within("escalated", fp, 24)
+
+
+def test_run_agent_stops_at_deadline(monkeypatch):
+    from radarr_agent import escalate as esc
+    monkeypatch.setattr(esc, "DEADLINE_SECONDS", -1)
+    llm = ScriptedLLM([{"finish_reason": "stop", "message": {"role": "assistant", "content": "late"}}])
+    assert esc.run_agent(llm, [], "p") is None
+    assert llm.sent == []
+
+
+def test_tool_call_wrapper_survives_network_errors(tmp_path):
+    import requests
+
+    class Down:
+        def health(self):
+            raise requests.ConnectionError("boom")
+
+    tools = {t.name: t for t in _build_tools(Down(), cfg(tmp_path))}
+    assert tools["get_health"].fn().startswith("Error:")
+
+
+def test_failed_bot_with_no_fallback_targets_is_not_delivered(tmp_path, monkeypatch):
+    from radarr_agent import notify
+    from radarr_agent.findings import Finding
+    st = State(str(tmp_path / "s.json"))
+    n = notify.Notifier([], 12, st, bot_url="http://bot:8766/alert", bot_token="t")
+    monkeypatch.setattr(notify, "push_alert", lambda *a: False)
+    n.send([Finding("k", "broken", "error")], diagnosis="why")
+    assert n.unsent_diagnosis == "why"
+    assert not st.within("notified", "k", 12)
+
+
+def test_system_prompt_marks_tool_output_untrusted():
+    from radarr_agent import escalate as esc
+    assert "untrusted" in esc.SYSTEM_PROMPT
