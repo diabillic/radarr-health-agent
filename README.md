@@ -65,12 +65,15 @@ most a minute late, and nothing in Radarr needs configuring.
   Studio, Runtime and the overview, the poster and the fanart. The title links to the movie when
   `RADARR_PUBLIC_URL` is set.
 - **What it never posts:** history records also hold indexer download links carrying Prowlarr's API key.
-  Posts are built from an allow-list of fields, so those links never appear.
+  Posts are built from an allow-list of fields, so those links never appear. A download client's failure
+  reason is posted with links and `key=value` secrets taken out.
 - **Catching up:** after a restart or a Discord outage, missed events are posted in order. Events older
-  than `ANNOUNCE_MAX_AGE_HOURS` (24) are skipped, and so is everything from before the first start.
+  than `ANNOUNCE_MAX_AGE_HOURS` (24, at least 1) are skipped, and so is everything from before the first
+  start. A manual import of several episodes is one post.
 - **Failures:** if posting keeps failing (three polls in a row), an alert goes to `NOTIFY_URLS`, and a
   "recovered" note follows. Two cases are skipped instead of retried, each with one alert:
-  - the webhook was deleted in Discord;
+  - the webhook was deleted in Discord, or `ANNOUNCE_WEBHOOK_URL` isn't a Discord webhook URL (also logged
+    at start);
   - Discord rejects a post, for example over a `RADARR_PUBLIC_URL` without `https://`. The alert gives
     Discord's reason.
 - **Its state** lives in `announce.json` beside `state.json`.
@@ -171,7 +174,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `DRY_RUN` | optional | `true` (default) logs what it would do; set `false` once you trust it. |
 | `LLM_ACTIONS` | optional | `false` (default). `true` lets the model remove/blocklist queue items, import files and run safe commands. |
 | `INTERVAL_MINUTES`, `STALL_MINUTES`, `MASS_STALL_THRESHOLD`, `HEALTH_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | optional | Overrides; see `.env.example` for defaults. |
-| `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h), and the name posts appear under (default "Radarr"). |
+| `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h, at least 1), and the name posts appear under (default "Radarr"). |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow
 (Actions → test-and-deploy → Run workflow).

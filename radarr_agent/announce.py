@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -172,6 +173,15 @@ def view_from_item(flavour: str, item: dict) -> View:
     return View(flavour=flavour, stage="added", **_item_fields(flavour, item), first_at=str(item.get("added") or ""))
 
 
+_LINK = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I)
+_SECRET = re.compile(r"\b(api[_-]?key|apikey|token|passkey|password|secret)=[^\s&)\]]+", re.I)
+
+
+def scrub(text: str) -> str:
+    """Free text from a download client, with links and key=value secrets taken out."""
+    return _SECRET.sub(r"\1=[hidden]", _LINK.sub("[link]", text))
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
@@ -187,7 +197,9 @@ def render(view: View, name: str, avatar: str, public_url: str) -> dict:
     noun, thing = ("episode", "series") if sonarr else ("movie", "movie")
     stage = view.stage
     partial = stage in ("imported", "upgraded") and not _complete(view)
-    label, colour = STAGES["grabbed" if partial else stage if stage in STAGES else "grabbed"]
+    label, colour = STAGES[stage if stage in STAGES else "grabbed"]
+    if partial:  # what's in is available: the count says how much, yellow says it isn't all there yet
+        colour = STAGES["grabbed"][1]
     label = label.format(noun=noun, Noun=noun.capitalize(), thing=thing)
 
     if sonarr and view.episodes and stage != "added":
@@ -251,11 +263,14 @@ def render(view: View, name: str, avatar: str, public_url: str) -> dict:
 
 class AnnounceError(RuntimeError):
     """kind: "gone" (the webhook was deleted), "no message" (the message was), "rejected" (Discord refused this
-    payload: retrying won't help), or "failed" (try again)."""
+    payload: retrying won't help), "invalid" (ANNOUNCE_WEBHOOK_URL isn't a webhook URL), or "failed" (try again)."""
 
     def __init__(self, kind: str, detail: str = ""):
         super().__init__(f"{kind} ({detail})" if detail else kind)
         self.kind = kind
+
+
+WEBHOOK_URL = re.compile(r"^https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$")
 
 
 class Webhook:
@@ -265,6 +280,8 @@ class Webhook:
         self.url = url.split("?", 1)[0].rstrip("/")
         self.session = session or requests.Session()
         self.sleep = sleep
+        self.problem = "" if WEBHOOK_URL.match(self.url) else (
+            "ANNOUNCE_WEBHOOK_URL isn't a Discord webhook URL (https://discord.com/api/webhooks/<id>/<token>)")
 
     def post(self, payload: dict) -> str:
         return str(self._send("POST", self.url, payload).get("id", ""))
@@ -274,6 +291,8 @@ class Webhook:
         self._send("PATCH", f"{self.url}/messages/{message_id}", body)
 
     def _send(self, method: str, url: str, payload: dict) -> dict:
+        if self.problem:
+            raise AnnounceError("invalid", self.problem)
         for _ in range(3):
             try:
                 r = self.session.request(method, url, json=payload, timeout=15,
@@ -329,11 +348,13 @@ class Announcer:
                  max_age_hours: int = 24, alert: Callable[[str, str], None] | None = None):
         self.client, self.flavour, self.webhook, self.path = client, flavour, webhook, path
         self.name, self.avatar, self.public_url = name, avatar, public_url
-        self.max_age = max_age_hours * 3600
+        self.max_age = max(1, max_age_hours) * 3600  # 0 or less would silently turn posts off
         self.alert = alert or (lambda level, text: None)
         self.failures, self.alerted, self.gone_alerted, self.rejected_alerted = 0, False, False, False
         self.beat: Callable[[], None] = lambda: None  # run() sets the health heartbeat
         self.state: dict[str, Any] = {"last_id": None, "messages": {}, "upgrades": {}, "known": None}
+        if getattr(webhook, "problem", ""):
+            log.error("announce: %s; nothing will be posted", webhook.problem)
         try:
             with open(path, encoding="utf-8") as fh:
                 self.state.update({k: v for k, v in json.load(fh).items() if k in self.state})
@@ -359,7 +380,7 @@ class Announcer:
 
     def _ok(self) -> None:
         self.failures = 0
-        if self.alerted:
+        if self.alerted and not self.gone_alerted:  # skipping isn't recovering: wait for a post that goes through
             self.alert("ok", "#announce posts recovered and caught up.")
             self.alerted = False
 
@@ -380,6 +401,11 @@ class Announcer:
         """A post that won't ever go through: skip it."""
         if exc.kind == "rejected":
             self._rejected(str(exc))
+        elif exc.kind == "invalid":
+            log.warning("announce: %s; skipping", exc)
+            if not self.gone_alerted:
+                self.alert("error", f"{exc}. #announce posts are skipped until it's fixed.")
+                self.gone_alerted = True
         else:
             self._gone()
 
@@ -399,18 +425,26 @@ class Announcer:
         found: list[dict] = []
         for page in range(1, MAX_PAGES + 1):
             records = self.client.history_page(page, 100).get("records") or []
-            new = [r for r in records if int(r["id"]) > last]
-            found += new
-            if len(new) < len(records) or len(records) < 100:
+            found += [r for r in records if int(r["id"]) > last]
+            # Read on while the page ends in new records: an instance that sorts by date can list ids a little
+            # out of order, so one old record mid-page doesn't mean the rest are old.
+            if len(records) < 100 or int(records[-1]["id"]) <= last:
                 break
-        return sorted(found, key=lambda r: int(r["id"]))
+        else:
+            log.warning("announce: over %d new history records since the last poll; older ones are skipped",
+                        MAX_PAGES * 100)
+        return sorted({int(r["id"]): r for r in found}.values(), key=lambda r: int(r["id"]))
 
     def _runs(self, records: list[dict]) -> list[list[dict]]:
         """Consecutive records of one event for one download become one run: a pack's grab is one post."""
+        def key(r: dict) -> tuple:
+            # A manual import has no download: one series' (or movie's) consecutive imports are one post.
+            return r.get("eventType"), r.get("downloadId") or f"item:{r.get('seriesId') or r.get('movieId') or ''}"
+
         runs: list[list[dict]] = []
         for r in records:
-            key = (r.get("eventType"), r.get("downloadId"))
-            if runs and key[1] and key[0] in EVENTS and (runs[-1][0].get("eventType"), runs[-1][0].get("downloadId")) == key:
+            k = key(r)
+            if runs and k[0] in EVENTS and not k[1].endswith(":") and key(runs[-1][0]) == k:
                 runs[-1].append(r)
             else:
                 runs.append([r])
@@ -491,13 +525,13 @@ class Announcer:
             view.quality = _quality(first) or view.quality
         else:
             view.stage = "failed"
-            view.failure = str((first.get("data") or {}).get("message") or "")
+            view.failure = scrub(str((first.get("data") or {}).get("message") or ""))
         payload = render(view, self.name, self.avatar, self.public_url)
         if entry:
             try:
                 self.webhook.edit(entry["id"], payload)
             except AnnounceError as exc:
-                if exc.kind in ("gone", "rejected"):
+                if exc.kind in ("gone", "rejected", "invalid"):
                     self._refused(exc)
                     return False
                 if exc.kind != "no message":

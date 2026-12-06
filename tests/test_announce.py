@@ -158,6 +158,7 @@ def test_pack_counts_imports_and_turns_green_when_all_in():
     view.stage = "imported"
     e = embed(view)
     assert e["description"] == "4 of 12 imported" and e["color"] == 0xF1C40F
+    assert e["author"]["name"] == "New episode available"
     view.imported = [2000 + i for i in range(1, 13)]
     e = embed(view)
     assert "description" not in e and e["color"] == 0x2ECC71 and e["author"]["name"] == "New episode available"
@@ -640,3 +641,112 @@ def test_airs_follows_tz(monkeypatch):
     assert airs("2026-12-04T03:30:00Z") == "Fri. 3:30 AM"  # unknown zone: UTC
     monkeypatch.delenv("TZ")
     assert airs("2026-12-04T03:30:00Z") == "Thu. 10:30 PM"  # no TZ: the image's default, New York
+
+
+# --- deferred minors ---
+
+def test_pager_reads_on_while_a_page_ends_new(world):
+    started(world, 10)
+    world.client.records += [rec(11, "grabbed", 1, dl="first", episode=ep(1))]
+    world.client.records += [rec(12 + i, "episodeFileRenamed", 1, dl=None) for i in range(189)]
+    ordered = sorted(world.client.records, key=lambda r: -r["id"])
+    old = next(r for r in ordered if r["id"] == 10)
+    ordered.remove(old)
+    ordered.insert(50, old)  # date order: an old record mid-page, the page's last record still new
+
+    def history_page(page, size=100):
+        return {"records": copy.deepcopy(ordered[(page - 1) * size:page * size])}
+    world.client.history_page = history_page
+    assert world.announcer.poll(T0 + 60) == 190
+    assert len(world.hook.posts) == 1
+
+
+def test_too_many_new_records_warns(world, caplog, monkeypatch):
+    import radarr_agent.announce as announce
+    started(world, 10)
+    monkeypatch.setattr(announce, "MAX_PAGES", 1)
+    world.client.records += [rec(11 + i, "episodeFileRenamed", 1, dl=None) for i in range(150)]
+    with caplog.at_level("WARNING"):
+        world.announcer.poll(T0 + 60)
+    assert any("older" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_max_age_is_at_least_an_hour(world):
+    world.announcer = Announcer(world.client, "sonarr", world.hook, world.path, "Sonarr", AVATAR, PUBLIC, 0)
+    started(world, 10)
+    world.client.records.append(rec(11, "grabbed", 1, episode=ep(1)))
+    world.announcer.poll(T0 + 120)
+    assert len(world.hook.posts) == 1
+
+
+def test_webhook_refuses_a_url_that_isnt_discords():
+    from radarr_agent.announce import Webhook
+    asked = []
+
+    class Session:
+        def request(self, method, url, **kw):
+            asked.append(url)
+    for url in ("discord://1/t", "https://example.invalid/api/webhooks/1/t", ""):
+        with pytest.raises(AnnounceError) as err:
+            Webhook(url, Session()).post({"embeds": []})
+        assert err.value.kind == "invalid" and "ANNOUNCE_WEBHOOK_URL" in str(err.value)
+    assert asked == []
+    assert Webhook(HOOK, Session()).problem == ""
+
+
+def test_bad_webhook_url_is_logged_at_start_and_alerted_once(world, caplog):
+    from radarr_agent.announce import Webhook
+    with caplog.at_level("ERROR"):
+        world.announcer = Announcer(world.client, "sonarr", Webhook("discord://1/t"), world.path, "Sonarr", AVATAR,
+                                    PUBLIC, 24, lambda level, text: world.alerts.append((level, text)))
+    assert any("ANNOUNCE_WEBHOOK_URL" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
+    started(world, 10)
+    world.client.records += [rec(11, "grabbed", 1, dl="a", episode=ep(1)), rec(12, "grabbed", 1, dl="b", episode=ep(2))]
+    world.announcer.poll(T0 + 60)
+    [(level, text)] = world.alerts
+    assert level == "error" and "ANNOUNCE_WEBHOOK_URL" in text
+
+
+def test_partial_pack_says_available_not_grabbed():
+    view = pack(10, imported=9)
+    view.stage = "imported"
+    e = embed(view)
+    assert e["author"]["name"] == "New episode available" and e["description"] == "9 of 10 imported"
+    assert e["color"] == 0xF1C40F  # yellow until every episode is in
+    view.stage = "upgraded"
+    assert embed(view)["author"]["name"] == "Episode upgraded"
+
+
+def test_manual_season_import_is_one_post(world):
+    started(world, 10)
+    world.client.records += [rec(11 + i, "downloadFolderImported", 1, dl=None, episode=ep(i + 1),
+                                 importedPath=f"/tv/e{i + 1}.mkv") for i in range(3)]
+    world.announcer.poll(T0 + 60)
+    [(_, payload)] = world.hook.posts
+    assert payload["embeds"][0]["title"].endswith("(S01E01–E03)") and author(payload) == "New episode available"
+
+
+def test_no_recovered_note_while_the_webhook_is_gone(world):
+    started(world, 10)
+    world.hook.fail = "failed"
+    for n in range(3):
+        world.client.records.append(rec(11 + n, "grabbed", n, dl=f"dl-{n}", episode=ep(n + 1)))
+        world.announcer.poll(T0 + n * 60)
+    world.hook.fail = "gone"
+    world.announcer.poll(T0 + 300)
+    assert [level for level, _ in world.alerts] == ["error", "error"]  # failing, then gone: no "recovered"
+    world.hook.fail = None
+    world.client.records.append(rec(20, "grabbed", 6, dl="new", episode=ep(9)))
+    world.announcer.poll(T0 + 420)
+    assert [level for level, _ in world.alerts] == ["error", "error", "ok"]
+
+
+def test_failure_reason_is_scrubbed(world):
+    started(world, 10)
+    world.client.records.append(rec(11, "downloadFailed", 1, episode=ep(1),
+                                    message="Couldn't fetch https://idx.example.invalid/get?id=1&apikey=SECRET2 "
+                                            "(token=SECRET3), retrying later"))
+    world.announcer.poll(T0 + 60)
+    text = json.dumps(world.hook.posts[0][1])
+    assert "SECRET2" not in text and "SECRET3" not in text and "idx.example" not in text
+    assert "retrying later" in text
