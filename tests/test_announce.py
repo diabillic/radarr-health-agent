@@ -18,7 +18,7 @@ PUBLIC = "https://sonarr.example.invalid"
 SERIES = {
     "id": 7, "title": "Mike Judges Beavis and Butt-Head", "year": 2022, "titleSlug": "mike-judges-beavis-and-butt-head",
     "network": "Paramount+", "runtime": 22, "overview": "Two teenage slackers, now middle-aged.",
-    "added": "2026-12-01T12:00:00Z",
+    "added": "2026-12-01T12:00:00Z", "statistics": {"episodeFileCount": 3},
     "images": [
         {"coverType": "banner", "remoteUrl": "https://artworks.example.invalid/banner.jpg"},
         {"coverType": "poster", "url": "/MediaCover/7/poster.jpg?lastWrite=1",
@@ -32,7 +32,7 @@ EPISODE = {"id": 1901, "seasonNumber": 4, "episodeNumber": 19, "title": "Old Fla
 GRAB = {
     "id": 100, "eventType": "grabbed", "date": "2026-12-04T04:00:00Z", "downloadId": "SABnzbd_nzo_abc",
     "episodeId": 1901, "seriesId": 7, "sourceTitle": "Beavis.and.Butt-Head.S04E19.1080p.WEB-DL.DDP5.1.H.264-NTb",
-    "quality": {"quality": {"name": "WEBDL-1080p"}},
+    "quality": {"quality": {"name": "WEBDL-1080p"}}, "languages": [{"id": 1, "name": "English"}],
     "data": {"indexer": "NZBFinder (Prowlarr)", "size": "1288490188", "releaseGroup": "NTb",
              "downloadUrl": "http://prowlarr:9696/6/download?apikey=SECRETKEY",
              "guid": "https://nzbfinder.example.invalid/details/x", "nzbInfoUrl": "https://nzbfinder.example.invalid/details/x"},
@@ -46,7 +46,7 @@ IMPORT = {
 }
 MOVIE = {
     "id": 31, "title": "Planes, Trains and Automobiles", "year": 1987, "titleSlug": "planes-trains-and-automobiles-2609",
-    "studio": "Paramount Pictures", "runtime": 93, "overview": "A man must struggle to travel home for Thanksgiving.",
+    "studio": "Paramount Pictures", "runtime": 93, "hasFile": True, "overview": "A man must struggle to travel home for Thanksgiving.",
     "added": "2026-12-01T12:00:00Z",
     "images": [{"coverType": "poster", "remoteUrl": "https://image.example.invalid/poster.jpg"},
                {"coverType": "fanart", "remoteUrl": "https://image.example.invalid/fanart.jpg"}],
@@ -112,12 +112,12 @@ def test_sonarr_grab_layout():
     assert e["color"] == 0xF1C40F
     assert e["title"] == "Mike Judges Beavis and Butt-Head (S04E19)"
     assert e["url"] == PUBLIC + "/series/mike-judges-beavis-and-butt-head"
-    assert [f["name"] for f in e["fields"]] == ["Episodes", "Airs", "Release", "Size", "Quality", "Indexer", "E19 Overview"]
+    assert [f["name"] for f in e["fields"]] == ["Episodes", "Airs", "Network", "Size", "Quality", "Audio", "E19 Overview"]
     f = fields(e)
-    assert f["Episodes"] == "Old Flames" and f["Airs"] == "Thu. 10:30 PM"
-    assert f["Release"] == "`Beavis.and.Butt-Head.S04E19.1080p.WEB-DL.DDP5.1.H.264-NTb`"
-    assert (f["Size"], f["Quality"], f["Indexer"]) == ("1.2 GB", "WEBDL-1080p", "NZBFinder")
-    assert [x["inline"] for x in e["fields"] if x["name"] in ("Size", "Quality", "Indexer")] == [True, True, True]
+    assert f["Episodes"] == "Old Flames" and f["Airs"] == "Thu. 10:30 PM" and f["Network"] == "Paramount+"
+    assert (f["Size"], f["Quality"], f["Audio"]) == ("1.2 GB", "WEBDL-1080p", "English")  # parsed from the release
+    assert [x["inline"] for x in e["fields"] if x["name"] in ("Size", "Quality", "Audio")] == [True, True, True]
+    assert "Beavis.and.Butt-Head.S04E19" not in json.dumps(e) and "NZBFinder" not in json.dumps(e)
     assert f["E19 Overview"].startswith("Middle-aged Beavis")
     assert e["thumbnail"] == {"url": "https://artworks.example.invalid/poster.jpg"}
     assert e["image"] == {"url": "https://artworks.example.invalid/fanart.jpg"}
@@ -168,9 +168,9 @@ def test_radarr_layout():
     e = embed(view_from("radarr", RGRAB), name="Radarr", public_url="https://radarr.example.invalid")
     assert e["title"] == "Planes, Trains and Automobiles (1987)"
     assert e["url"] == "https://radarr.example.invalid/movie/planes-trains-and-automobiles-2609"
-    assert [f["name"] for f in e["fields"]] == ["Release", "Size", "Quality", "Indexer", "Studio", "Runtime", "Overview"]
+    assert [f["name"] for f in e["fields"]] == ["Size", "Quality", "Studio", "Runtime", "Overview"]
     f = fields(e)
-    assert (f["Size"], f["Indexer"], f["Studio"], f["Runtime"]) == ("6.0 GB", "omgwtfnzb", "Paramount Pictures", "93 min")
+    assert (f["Size"], f["Studio"], f["Runtime"]) == ("6.0 GB", "Paramount Pictures", "93 min")
     assert e["author"]["name"] == "Grabbed"
 
 
@@ -257,6 +257,16 @@ class FakeClient:
         ordered = sorted(self.records, key=lambda r: -r["id"])
         return {"page": page, "pageSize": size, "totalRecords": len(ordered),
                 "records": copy.deepcopy(ordered[(page - 1) * size:page * size])}
+
+    files: dict = {}
+    asked: list = []
+
+    def media_file(self, file_id):
+        self.asked = self.asked + [file_id]
+        found = self.files.get(file_id, {})
+        if isinstance(found, Exception):
+            raise found
+        return copy.deepcopy(found)
 
     def library(self):
         if self.down:
@@ -750,3 +760,110 @@ def test_failure_reason_is_scrubbed(world):
     text = json.dumps(world.hook.posts[0][1])
     assert "SECRET2" not in text and "SECRET3" not in text and "idx.example" not in text
     assert "retrying later" in text
+
+
+# --- media info ---
+
+ANIME_FILE = {"id": 55, "relativePath": "Season 1/A Wild Last Boss Appeared! - S01E07.mkv",
+              "path": "/anime/A Wild Last Boss Appeared!/Season 1/x.mkv",
+              "mediaInfo": {"audioChannels": 2, "audioCodec": "AAC", "audioLanguages": "jpn", "videoBitDepth": 8,
+                            "videoCodec": "x264", "videoDynamicRangeType": "", "subtitles": "ara/eng",
+                            "resolution": "1920x1080"}}
+UHD_FILE = {"id": 56, "relativePath": "Movie (2024).mp4",
+            "mediaInfo": {"audioChannels": 7.1, "audioCodec": "TrueHD Atmos", "audioLanguages": "eng/fre/eng",
+                          "videoBitDepth": 10, "videoCodec": "x265", "videoDynamicRangeType": "DV HDR10",
+                          "subtitles": "eng/eng/spa/und/xyz"}}
+
+
+def test_media_from_a_file():
+    from radarr_agent.announce import media_from_files
+    assert media_from_files([ANIME_FILE]) == {"video": "x264 · 8-bit", "audio_codec": "AAC 2.0",
+                                              "audio_langs": ["Japanese"], "subtitles": ["Arabic", "English"]}
+    assert media_from_files([UHD_FILE]) == {"video": "x265 · 10-bit · DV HDR10",
+                                            "audio_codec": "TrueHD Atmos 7.1", "audio_langs": ["English", "French"],
+                                            "subtitles": ["English", "Spanish", "XYZ"]}
+    assert media_from_files([]) == {}
+
+
+def test_media_fields_render_after_import():
+    view = view_from("sonarr", IMPORT)
+    for k, v in {"video": "x264 · 8-bit", "audio_codec": "AAC 2.0", "audio_langs": ["Japanese"],
+                 "subtitles": ["Arabic", "English"]}.items():
+        setattr(view, k, v)
+    e = embed(view)
+    names = [f["name"] for f in e["fields"]]
+    assert names[names.index("Size"):names.index("Size") + 5] == ["Size", "Quality", "Video", "Audio", "Subtitles"]
+    assert "Container" not in names
+    f = fields(e)
+    assert (f["Video"], f["Audio"], f["Subtitles"]) == ("x264 · 8-bit", "Japanese · AAC 2.0", "Arabic, English")
+    assert all(x["inline"] for x in e["fields"] if x["name"] in ("Size", "Quality", "Video", "Audio", "Subtitles"))
+    view.subtitles = [f"L{i}" for i in range(12)]
+    assert fields(embed(view))["Subtitles"] == "L0, L1, L2, L3, L4, L5, L6, L7 +4 more"
+
+
+def test_import_reads_the_files_media_info(world):
+    started(world, 10)
+    world.client.files = {55: ANIME_FILE, 56: {**ANIME_FILE, "mediaInfo": {**ANIME_FILE["mediaInfo"], "subtitles": "eng/por"}}}
+    world.client.records.append(rec(11, "grabbed", 1, dl="p", episode=ep(1)))
+    world.announcer.poll(T0 + 60)
+    world.client.records += [rec(12, "downloadFolderImported", 2, dl="p", episode=ep(1), fileId=55)]
+    world.announcer.poll(T0 + 120)
+    f = fields(world.hook.edits[-1][1]["embeds"][0])
+    assert (f["Video"], f["Audio"], f["Subtitles"]) == ("x264 · 8-bit", "Japanese · AAC 2.0", "Arabic, English")
+    assert "Container" not in f
+    world.client.records += [rec(13, "downloadFolderImported", 3, dl="p", episode=ep(2), fileId=56)]
+    world.announcer.poll(T0 + 180)  # a pack's next file adds its subtitles
+    assert fields(world.hook.edits[-1][1]["embeds"][0])["Subtitles"] == "Arabic, English, Portuguese"
+    assert world.client.asked == [55, 56]
+
+
+def test_unreadable_media_info_still_posts(world):
+    started(world, 10)
+    world.client.files = {55: RuntimeError("GET /episodefile/55 -> 500")}
+    world.client.records.append(rec(11, "downloadFolderImported", 1, dl="q", episode=ep(1), fileId=55))
+    world.announcer.poll(T0 + 60)
+    f = fields(world.hook.posts[0][1]["embeds"][0])
+    assert "Video" not in f and author(world.hook.posts[0][1]) == "New episode available"
+
+
+def test_pack_and_import_show_the_network():
+    e = embed(pack(12))
+    assert [f["name"] for f in e["fields"]][:2] == ["Episodes", "Network"]
+    assert fields(embed(view_from("sonarr", IMPORT)))["Network"] == "Paramount+"
+    assert "Network" not in fields(embed(view_from("radarr", RGRAB), name="Radarr"))
+
+
+def test_added_without_files_waits_for_the_first_download(world):
+    world.client.items = [dict(SERIES, id=1)]
+    world.announcer.check_library(T0)
+    empty = dict(SERIES, id=4, title="Vought Rising", added=at(0), statistics={"episodeFileCount": 0})
+    world.client.items.append(empty)
+    assert world.announcer.check_library(T0 + 600) == 0  # added from a list, nothing downloaded
+    world.announcer = world.make()  # still waiting after a restart
+    assert world.announcer.check_library(T0 + 1200) == 0
+    world.client.items[-1] = dict(empty, statistics={"episodeFileCount": 1})
+    assert world.announcer.check_library(T0 + 30 * 86400) == 1  # whenever the first file lands
+    assert world.hook.posts[0][1]["embeds"][0]["title"] == "Vought Rising (2022)"
+    assert world.announcer.check_library(T0 + 30 * 86400 + 600) == 0
+
+
+def test_waiting_title_removed_from_the_library_is_forgotten(world):
+    world.client.items = [dict(SERIES, id=1)]
+    world.announcer.check_library(T0)
+    world.client.items.append(dict(SERIES, id=4, added=at(0), statistics={"episodeFileCount": 0}))
+    world.announcer.check_library(T0 + 600)
+    assert "4" in world.announcer.state["pending"]
+    world.client.items.pop()
+    world.announcer.check_library(T0 + 1200)
+    assert world.announcer.state["pending"] == {}
+
+
+def test_radarr_movie_without_file_waits(world):
+    world.announcer = world.make("radarr")
+    world.client.items = [dict(MOVIE, id=1)]
+    world.announcer.check_library(T0)
+    world.client.items.append(dict(MOVIE, id=2, added=at(0), hasFile=False))
+    assert world.announcer.check_library(T0 + 600) == 0
+    world.client.items[-1] = dict(MOVIE, id=2, added=at(0), hasFile=True)
+    assert world.announcer.check_library(T0 + 1200) == 1
+    assert author(world.hook.posts[0][1]) == "New movie added"

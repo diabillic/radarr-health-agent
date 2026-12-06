@@ -1,5 +1,5 @@
 """#announce posts: the instance's grabs, imports, upgrades, failures and added titles, in Notifiarr's
-layout plus the release name and size.
+layout plus the size and the file's media info (video, audio and subtitle languages).
 
 One Discord message per download: posted on grab, edited as it imports, upgrades or fails. A View is
 what a message shows, built only from an allow-list of history fields: history records also carry
@@ -54,11 +54,13 @@ class View:
     slug: str = ""
     poster: str = ""
     fanart: str = ""
-    release: str = ""
     size: int = 0
     quality: str = ""
     old_quality: str = ""
-    indexer: str = ""
+    video: str = ""  # "x265 · 10-bit · HDR10": from the imported file
+    audio_codec: str = ""  # "AAC 2.0"
+    audio_langs: list[str] = field(default_factory=list)  # parsed from the release on grab, the file's on import
+    subtitles: list[str] = field(default_factory=list)
     overview: str = ""  # the series' or the movie's
     network: str = ""  # network (Sonarr) or studio (Radarr)
     runtime: int = 0
@@ -151,14 +153,77 @@ def episode_entry(ep: dict) -> dict:
             "overview": str(ep.get("overview") or "")}
 
 
+LANGS = {  # ISO 639-2 codes as Sonarr/Radarr report them
+    "eng": "English", "jpn": "Japanese", "spa": "Spanish", "fre": "French", "fra": "French", "ger": "German",
+    "deu": "German", "ita": "Italian", "por": "Portuguese", "rus": "Russian", "chi": "Chinese", "zho": "Chinese",
+    "kor": "Korean", "ara": "Arabic", "hin": "Hindi", "dut": "Dutch", "nld": "Dutch", "swe": "Swedish",
+    "nor": "Norwegian", "nob": "Norwegian", "nno": "Norwegian", "dan": "Danish", "fin": "Finnish", "pol": "Polish",
+    "tur": "Turkish", "gre": "Greek", "ell": "Greek", "heb": "Hebrew", "hun": "Hungarian", "cze": "Czech",
+    "ces": "Czech", "tha": "Thai", "vie": "Vietnamese", "ind": "Indonesian", "may": "Malay", "msa": "Malay",
+    "fil": "Filipino", "tgl": "Tagalog", "ukr": "Ukrainian", "rum": "Romanian", "ron": "Romanian",
+    "bul": "Bulgarian", "hrv": "Croatian", "srp": "Serbian", "slo": "Slovak", "slk": "Slovak", "slv": "Slovenian",
+    "est": "Estonian", "lav": "Latvian", "lit": "Lithuanian", "ice": "Icelandic", "isl": "Icelandic",
+    "per": "Persian", "fas": "Persian", "ben": "Bengali", "tam": "Tamil", "tel": "Telugu", "cat": "Catalan",
+    "baq": "Basque", "eus": "Basque", "glg": "Galician", "mal": "Malayalam", "kan": "Kannada", "mar": "Marathi",
+    "urd": "Urdu", "lat": "Latin",
+}
+NO_LANGUAGE = {"", "und", "unknown", "mis", "zxx", "mul"}
+LIST_LANGS = 8  # languages listed before "+N more"
+MEDIA_FILES = 5  # files read for one post's media info
+
+
+def language_names(value: Any) -> list[str]:
+    """Language names from "jpn/eng" (media info) or [{"name": ...}] (parsed), deduplicated, in order."""
+    raw = ([str((v or {}).get("name") or "") for v in value] if isinstance(value, list)
+           else str(value or "").split("/"))
+    out: list[str] = []
+    for code in (c.strip() for c in raw):
+        if code.lower() in NO_LANGUAGE:
+            continue
+        name = LANGS.get(code.lower(), code.upper() if len(code) == 3 else code)
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _channels(value: Any) -> str:
+    try:
+        return f"{float(value):.1f}" if value else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def media_from_files(files: list[dict]) -> dict:
+    """Video and audio from the first file; languages from all of them (a pack's files)."""
+    if not files:
+        return {}
+    info = files[0].get("mediaInfo") or {}
+    depth = _int(info.get("videoBitDepth"))
+    video = " · ".join(x for x in (str(info.get("videoCodec") or ""), f"{depth}-bit" if depth else "",
+                                   str(info.get("videoDynamicRangeType") or "")) if x)
+    audio = " ".join(x for x in (str(info.get("audioCodec") or ""), _channels(info.get("audioChannels"))) if x)
+    langs: list[str] = []
+    subs: list[str] = []
+    for f in files:
+        mi = f.get("mediaInfo") or {}
+        langs += [n for n in language_names(mi.get("audioLanguages")) if n not in langs]
+        subs += [n for n in language_names(mi.get("subtitles")) if n not in subs]
+    return {"video": video, "audio_codec": audio, "audio_langs": langs, "subtitles": subs}
+
+
+def _list_langs(names: list[str]) -> str:
+    more = len(names) - LIST_LANGS
+    return ", ".join(names[:LIST_LANGS]) + (f" +{more} more" if more > 0 else "")
+
+
 def view_from(flavour: str, rec: dict) -> View:
     """A View from one history record. Only the allow-listed fields are read."""
     data = rec.get("data") or {}
     item = rec.get("series" if flavour == "sonarr" else "movie") or {}
     view = View(flavour=flavour, stage=EVENTS.get(rec.get("eventType", ""), "grabbed"), **_item_fields(flavour, item),
-                release=str(rec.get("sourceTitle") or ""), size=_int(data.get("size")),
+                size=_int(data.get("size")),
                 quality=str(((rec.get("quality") or {}).get("quality") or {}).get("name") or ""),
-                indexer=str(data.get("indexer") or "").removesuffix(" (Prowlarr)"),
+                audio_langs=language_names(rec.get("languages")),
                 failure=str(data.get("message") or "") if rec.get("eventType") == "downloadFailed" else "",
                 first_at=str(rec.get("date") or ""))
     if flavour == "sonarr" and rec.get("episode"):
@@ -222,18 +287,18 @@ def render(view: View, name: str, avatar: str, public_url: str) -> dict:
             if len(view.episodes) > PACK_TITLES:
                 lines.append(f"+{len(view.episodes) - PACK_TITLES} more")
             add("Episodes", "\n".join(lines))
-    if view.release:
-        add("Release", f"`{view.release.replace('`', '')}`")
+    if sonarr:
+        add("Network", view.network)  # the series' network, on every Sonarr post
     if view.size:
         add("Size", human_size(view.size), True)
     quality = f"{view.old_quality} → {view.quality}" if stage == "upgraded" and view.old_quality else view.quality
     add("Quality", quality, True)
-    add("Indexer", view.indexer, True)
+    add("Video", view.video, True)
+    add("Audio", " · ".join(x for x in (_list_langs(view.audio_langs), view.audio_codec) if x), True)
+    add("Subtitles", _list_langs(view.subtitles), True)
     if stage == "failed":
         add("Reason", view.failure)
     if sonarr:
-        if stage == "added":
-            add("Network", view.network)
         if single:
             add(f"E{single['number']} Overview", single["overview"])
         else:
@@ -352,7 +417,8 @@ class Announcer:
         self.alert = alert or (lambda level, text: None)
         self.failures, self.alerted, self.gone_alerted, self.rejected_alerted = 0, False, False, False
         self.beat: Callable[[], None] = lambda: None  # run() sets the health heartbeat
-        self.state: dict[str, Any] = {"last_id": None, "messages": {}, "upgrades": {}, "known": None}
+        self.state: dict[str, Any] = {"last_id": None, "messages": {}, "upgrades": {}, "known": None,
+                                      "pending": {}}  # pending: added with nothing downloaded yet (id -> seen at)
         if getattr(webhook, "problem", ""):
             log.error("announce: %s; nothing will be posted", webhook.problem)
         try:
@@ -434,6 +500,25 @@ class Announcer:
             log.warning("announce: over %d new history records since the last poll; older ones are skipped",
                         MAX_PAGES * 100)
         return sorted({int(r["id"]): r for r in found}.values(), key=lambda r: int(r["id"]))
+
+    def _media(self, run_: list[dict]) -> list[dict]:
+        """The media info of the run's imported files; none if the instance can't say."""
+        read = getattr(self.client, "media_file", None)
+        ids: list[int] = []
+        for r in run_:
+            fid = _int((r.get("data") or {}).get("fileId"))
+            if fid and fid not in ids:
+                ids.append(fid)
+        files: list[dict] = []
+        for fid in ids[:MEDIA_FILES] if read else []:
+            try:
+                found = read(fid)
+            except Exception as exc:  # posting goes on without it
+                log.warning("announce: media info for file %s unreadable (%s)", fid, type(exc).__name__)
+                continue
+            if isinstance(found, dict) and found:
+                files.append(found)
+        return files
 
     def _runs(self, records: list[dict]) -> list[list[dict]]:
         """Consecutive records of one event for one download become one run: a pack's grab is one post."""
@@ -523,6 +608,15 @@ class Announcer:
             done = set(view.imported) if self.flavour == "sonarr" else set(items)
             view.stage = "upgraded" if done and done <= upgraded else "imported"
             view.quality = _quality(first) or view.quality
+            media = media_from_files(self._media(run_))
+            if media:
+                had_file = bool(view.video or view.audio_codec)  # a pack's earlier file: add to its languages
+                for key in ("audio_langs", "subtitles"):
+                    old = getattr(view, key) if had_file else []
+                    media[key] = old + [n for n in media[key] if n not in old]
+                for key, value in media.items():
+                    if value or key in ("audio_langs", "subtitles"):
+                        setattr(view, key, value)
         else:
             view.stage = "failed"
             view.failure = scrub(str((first.get("data") or {}).get("message") or ""))
@@ -575,11 +669,18 @@ class Announcer:
             self._save()
             return 0
         known, posted = set(self.state["known"]), 0
+        pending = {k: v for k, v in self.state["pending"].items() if int(k) in ids}
         for item in sorted(items, key=lambda i: int(i["id"])):
             iid = int(item["id"])
-            if iid in known:
+            waiting = str(iid) in pending
+            if iid in known and not waiting:
                 continue
-            if _epoch(item.get("added"), now) >= now - self.max_age:
+            due = waiting or _epoch(item.get("added"), now) >= now - self.max_age
+            if due and not _has_files(self.flavour, item):
+                pending.setdefault(str(iid), now)  # added from a list, say: announced at its first download
+                known.add(iid)
+                continue
+            if due:
                 try:
                     self.webhook.post(render(view_from_item(self.flavour, item), self.name, self.avatar,
                                              self.public_url))
@@ -589,10 +690,18 @@ class Announcer:
                         self._failed(f"Discord didn't take a post ({exc})")
                         break  # not known yet: tried again next check
                     self._refused(exc)
+            pending.pop(str(iid), None)
             known.add(iid)
-        self.state["known"] = sorted(known & ids)
+        self.state["known"], self.state["pending"] = sorted(known & ids), pending
         self._save()
         return posted
+
+
+def _has_files(flavour: str, item: dict) -> bool:
+    stats = item.get("statistics") or {}
+    if flavour == "sonarr":
+        return _int(stats.get("episodeFileCount")) > 0
+    return bool(item.get("hasFile")) or _int(stats.get("movieFileCount")) > 0
 
 
 def run(announcer: Any, seconds: int, library_every: int, stop: threading.Event | None = None,

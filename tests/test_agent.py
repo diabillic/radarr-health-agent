@@ -841,6 +841,8 @@ def test_history_page_and_library_requests():
     client.session.request = lambda method, url, **kw: asked.append((method, url, kw.get("params"))) or Resp()
     client.history_page(3, 50)
     client.library()
+    client.media_file(55)
+    assert asked[2][:2] == ("GET", "http://radarr:7878/api/v3/moviefile/55")
     assert asked[0] == ("GET", "http://radarr:7878/api/v3/history",
                         {"page": 3, "pageSize": 50, "sortKey": "id", "sortDirection": "descending",
                          "includeMovie": "true"})

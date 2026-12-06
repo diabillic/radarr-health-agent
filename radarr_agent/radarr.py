@@ -78,6 +78,10 @@ class Radarr:
             "page": page, "pageSize": size, "sortKey": "id", "sortDirection": "descending",
             "includeMovie": "true"}) or {}
 
+    def media_file(self, file_id: int) -> dict:
+        """One movie file, with its media info (codecs, audio and subtitle languages)."""
+        return self._req("GET", f"/moviefile/{int(file_id)}") or {}
+
     def library(self) -> list[dict]:
         """Every movie."""
         return self._req("GET", "/movie") or []
