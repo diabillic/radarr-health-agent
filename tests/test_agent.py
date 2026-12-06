@@ -826,3 +826,67 @@ def test_failed_bot_with_no_fallback_targets_is_not_delivered(tmp_path, monkeypa
 def test_system_prompt_marks_tool_output_untrusted():
     from radarr_agent import escalate as esc
     assert "untrusted" in esc.SYSTEM_PROMPT
+
+
+def test_history_page_and_library_requests():
+    from radarr_agent.radarr import Radarr
+
+    class Resp:
+        status_code, content = 200, b"[]"
+
+        def json(self):
+            return []
+
+    client, asked = Radarr("http://radarr:7878", "k"), []
+    client.session.request = lambda method, url, **kw: asked.append((method, url, kw.get("params"))) or Resp()
+    client.history_page(3, 50)
+    client.library()
+    assert asked[0] == ("GET", "http://radarr:7878/api/v3/history",
+                        {"page": 3, "pageSize": 50, "sortKey": "id", "sortDirection": "descending",
+                         "includeMovie": "true"})
+    assert asked[1][:2] == ("GET", "http://radarr:7878/api/v3/movie")
+
+
+HOOK = "https://discord.com/api/webhooks/" + "1/t"  # split so secret scanners don't flag it
+ANNOUNCE_SETTINGS = ("ANNOUNCE_WEBHOOK_URL", "ANNOUNCE_SECONDS", "ANNOUNCE_MAX_AGE_HOURS", "ANNOUNCE_NAME")
+
+
+def test_config_announce_defaults(monkeypatch):
+    monkeypatch.setenv("RADARR_URL", "http://radarr:7878")
+    monkeypatch.setenv("RADARR_API_KEY", "k")
+    for name in ANNOUNCE_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    cfg = Config.from_env()
+    assert (cfg.announce_webhook_url, cfg.announce_seconds, cfg.announce_max_age_hours, cfg.announce_name) == ("", 60, 24, "")
+    monkeypatch.setenv("ANNOUNCE_SECONDS", "10")
+    monkeypatch.setenv("ANNOUNCE_NAME", " Shows ")
+    cfg = Config.from_env()
+    assert cfg.announce_seconds == 30 and cfg.announce_name == "Shows"
+
+
+def test_make_announcer(tmp_path, monkeypatch):
+    from radarr_agent.__main__ import make_announcer
+    cfg = Config(radarr_url="http://radarr:7878", radarr_api_key="k", state_path=str(tmp_path / "state.json"),
+                 announce_webhook_url=HOOK)
+    a = make_announcer(cfg, client=object())
+    assert (a.flavour, a.name, a.public_url, a.max_age) == ("radarr", "Radarr", "", 24 * 3600)
+    assert a.path == str(tmp_path / "announce.json") and a.webhook.url == HOOK
+    cfg.radarr_public_url, cfg.announce_name = "https://media.example.invalid/", "Shows"
+    a = make_announcer(cfg, client=object())
+    assert (a.name, a.public_url) == ("Shows", "https://media.example.invalid")
+
+
+@pytest.mark.parametrize("path", [".github/workflows/deploy.yml", ".public/overlay/.github/workflows/deploy.yml"])
+def test_deploy_workflows_render_announce(path):
+    import pathlib
+    import re
+    wf = (pathlib.Path(__file__).resolve().parent.parent / path).read_text(encoding="utf-8")
+    step = wf.split("- name: Render agent.env", 1)[1].split("- name:", 1)[0]
+    env_block, run_block = step.split("run: |", 1)
+    given = set(re.findall(r"^\s+([A-Z_]+): \$\{\{ (?:vars|secrets)\.", env_block, re.M))
+    written = set(re.findall(r"[A-Z_]+", re.search(r"for v in (.*?); do", run_block, re.S).group(1)))
+    assert set(ANNOUNCE_SETTINGS) <= given and given <= written
+    if "sync-public" in wf:  # the private workflow: the publish scan must refuse the webhook's value
+        sync = wf.split("sync-public:", 1)[1]
+        assert "ANNOUNCE_WEBHOOK_URL" in re.search(r"CANARY_VARS: (.*)", sync).group(1).split()
+        assert "ANNOUNCE_WEBHOOK_URL: ${{ secrets.ANNOUNCE_WEBHOOK_URL }}" in sync

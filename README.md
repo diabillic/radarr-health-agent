@@ -49,6 +49,37 @@ work with this client. List models: `curl https://opencode.ai/inference/go/v1/mo
 `LLM_ACTIONS=true` additionally lets the model remove/blocklist a queue item, import specific
 files, or run `RefreshMonitoredDownloads` / `ImportListSync` / `CheckHealth`. Off by default.
 
+## #announce posts
+
+With `ANNOUNCE_WEBHOOK_URL` set, the agent posts Radarr's activity to a Discord channel, in place of
+Notifiarr. It reads Radarr's history every `ANNOUNCE_SECONDS` (60) on its own thread, so posts are at
+most a minute late, and nothing in Radarr needs configuring.
+
+- **One message per download.** It's posted on grab ("Grabbed", yellow), then edited as the download
+  moves on:
+  - "New movie available" (green) when it imports.
+  - "Movie upgraded" (blue) when it replaced a file, with old → new quality.
+  - "Download failed" (red) when it fails, with the reason.
+- **New movies** get a "New movie added" post (purple).
+- **What a post shows:** the layout follows Notifiarr's: Release, Size, Quality and Indexer, then
+  Studio, Runtime and the overview, the poster and the fanart. The title links to the movie when
+  `RADARR_PUBLIC_URL` is set.
+- **What it never posts:** history records also hold indexer download links carrying Prowlarr's API key.
+  Posts are built from an allow-list of fields, so those links never appear.
+- **Catching up:** after a restart or a Discord outage, missed events are posted in order. Events older
+  than `ANNOUNCE_MAX_AGE_HOURS` (24) are skipped, and so is everything from before the first start.
+- **Failures:** if posting keeps failing (three polls in a row), an alert goes to `NOTIFY_URLS`, and a
+  "recovered" note follows. Two cases are skipped instead of retried, each with one alert:
+  - the webhook was deleted in Discord;
+  - Discord rejects a post, for example over a `RADARR_PUBLIC_URL` without `https://`. The alert gives
+    Discord's reason.
+- **Its state** lives in `announce.json` beside `state.json`.
+
+To replace Notifiarr:
+1. Create a webhook in the channel (Channel settings → Integrations → Webhooks).
+2. Set it as the `ANNOUNCE_WEBHOOK_URL` secret and redeploy.
+3. Once the posts look right, delete the Notifiarr connection in Radarr (Settings → Connect).
+
 ## Deployment
 
 Every push to `main` runs the tests. The deploy job then sends the build context (the generated
@@ -128,6 +159,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `RADARR_API_KEY` | **yes** | Radarr's API key: Radarr → Settings → General → Security → API Key. A 32-character hex string, e.g. `0123456789abcdef0123456789abcdef`. |
 | `NOTIFY_URLS` | recommended | One or more [Apprise](https://github.com/caronc/apprise/wiki) URLs, comma separated, e.g. `discord://<webhook_id>/<webhook_token>`, `ntfy://ntfy.sh/<topic>`, `pover://<user_key>@<app_token>`. Without it, findings only go to the agent's log. |
 | `OPENCODE_API_KEY` | optional | An [OpenCode](https://opencode.ai/console) API key on the Go plan. Enables LLM diagnosis; leave unset to run rules only. |
+| `ANNOUNCE_WEBHOOK_URL` | optional | A Discord webhook (`https://discord.com/api/webhooks/<id>/<token>`) for [#announce posts](#announce-posts). Unset: no posts. |
 
 ### Variables
 
@@ -139,6 +171,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `DRY_RUN` | optional | `true` (default) logs what it would do; set `false` once you trust it. |
 | `LLM_ACTIONS` | optional | `false` (default). `true` lets the model remove/blocklist queue items, import files and run safe commands. |
 | `INTERVAL_MINUTES`, `STALL_MINUTES`, `MASS_STALL_THRESHOLD`, `HEALTH_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | optional | Overrides; see `.env.example` for defaults. |
+| `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h), and the name posts appear under (default "Radarr"). |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow
 (Actions → test-and-deploy → Run workflow).

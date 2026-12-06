@@ -6,16 +6,18 @@ import argparse
 import dataclasses
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 
 import requests
 
-from . import health
+from . import announce, health
 from .bus import Approvals, BusTool, Runtime, serve_mcp
 from .config import Config
 from .escalate import _build_tools, escalate
 from .findings import Finding
 from .importlists import HEALTH_SOURCE, check_import_lists
+from .notice import AGENT_NAME, AVATAR, Message, Outbox
 from .notify import Notifier
 from .queue import check_queue
 from .radarr import Radarr, RadarrError
@@ -90,6 +92,20 @@ def run_cycle(cfg: Config, radarr: Radarr, state: State, notifier: Notifier, run
     return findings
 
 
+def make_announcer(cfg: Config, client) -> announce.Announcer:
+    """The #announce poster: its own state file beside state.json, alerts through NOTIFY_URLS."""
+    name = cfg.announce_name or announce.default_name(AGENT_NAME)
+    outbox = Outbox(cfg.notify_urls)
+
+    def alert(level: str, text: str) -> None:
+        outbox.send(Message(title=text, level=level, author=f"{name} #announce"))
+
+    path = os.path.join(os.path.dirname(cfg.state_path) or ".", "announce.json")
+    public = cfg.radarr_public_url.rstrip("/")  # links only to what a browser can open
+    return announce.Announcer(client, "radarr", announce.Webhook(cfg.announce_webhook_url), path, name, AVATAR,
+                              public, cfg.announce_max_age_hours, alert)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Radarr health agent")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
@@ -106,6 +122,13 @@ def main() -> None:
     if cfg.bus_token and cfg.bus_port and not args.once:
         serve_mcp("0.0.0.0", cfg.bus_port, cfg.bus_token, bus_tools(cfg, runtime), "radarr-agent", approvals)
         health.endpoint("agent bus", f"http://127.0.0.1:{cfg.bus_port}/health")
+    if cfg.announce_webhook_url and not args.once:
+        # Its own client: the main loop's session isn't shared across threads.
+        announcer = make_announcer(cfg, Radarr(cfg.radarr_url, cfg.radarr_api_key))
+        library_every = max(1, cfg.interval_minutes * 60 // cfg.announce_seconds)
+        threading.Thread(target=announce.run, args=(announcer, cfg.announce_seconds, library_every),
+                         name="announce", daemon=True).start()
+        log.info("Posting to #announce as %s every %ss", announcer.name, cfg.announce_seconds)
     log.info(
         "Starting: radarr=%s dry_run=%s escalation=%s llm_actions=%s bus=%s approvals=%s/%s bot_alerts=%s interval=%smin",
         cfg.radarr_url, cfg.dry_run, cfg.escalation_enabled, cfg.llm_actions,

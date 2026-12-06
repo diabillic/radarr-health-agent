@@ -72,6 +72,16 @@ class Radarr:
                 return records
             page += 1
 
+    def history_page(self, page: int, size: int = 100) -> dict:
+        """One page of history, newest first, with the movie of each record."""
+        return self._req("GET", "/history", params={
+            "page": page, "pageSize": size, "sortKey": "id", "sortDirection": "descending",
+            "includeMovie": "true"}) or {}
+
+    def library(self) -> list[dict]:
+        """Every movie."""
+        return self._req("GET", "/movie") or []
+
     def import_lists(self) -> list[dict]:
         return self._req("GET", "/importlist") or []
 

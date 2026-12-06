@@ -63,6 +63,12 @@ class Config:
     approval_urls: list[str] = field(default_factory=list)
     approval_mode: str = "code"  # "code" (agent-enforced) or "client" (assistant asks; audited)
 
+    # #announce posts (announce.py): a Discord webhook; unset = off
+    announce_webhook_url: str = ""
+    announce_seconds: int = 60
+    announce_max_age_hours: int = 24
+    announce_name: str = ""  # who posts; empty = by agent ("Radarr")
+
     @property
     def escalation_enabled(self) -> bool:
         return bool(self.opencode_api_key)
@@ -103,4 +109,8 @@ class Config:
             bot_alert_url=os.environ.get("BOT_ALERT_URL", "").strip(),
             approval_urls=_list("APPROVAL_NOTIFY_URLS"),
             approval_mode=os.environ.get("APPROVAL_MODE", "").strip().lower() or "code",
+            announce_webhook_url=os.environ.get("ANNOUNCE_WEBHOOK_URL", "").strip(),
+            announce_seconds=max(30, _int("ANNOUNCE_SECONDS", 60)),
+            announce_max_age_hours=_int("ANNOUNCE_MAX_AGE_HOURS", 24),
+            announce_name=os.environ.get("ANNOUNCE_NAME", "").strip(),
         )

@@ -71,6 +71,10 @@ jobs:
           RADARR_API_KEY: ${{ secrets.RADARR_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
+          ANNOUNCE_WEBHOOK_URL: ${{ secrets.ANNOUNCE_WEBHOOK_URL }}
+          ANNOUNCE_SECONDS: ${{ vars.ANNOUNCE_SECONDS }}
+          ANNOUNCE_MAX_AGE_HOURS: ${{ vars.ANNOUNCE_MAX_AGE_HOURS }}
+          ANNOUNCE_NAME: ${{ vars.ANNOUNCE_NAME }}
         run: |
           [ -n "$AGENT_HOST" ] || { echo "::error::repo variable AGENT_HOST is not set"; exit 1; }
           [ -n "$RADARR_URL" ] && [ -n "$RADARR_API_KEY" ] || { echo "::error::RADARR_URL (variable) and RADARR_API_KEY (secret) are required"; exit 1; }
@@ -81,7 +85,8 @@ jobs:
           (umask 077; : > stage/agent.env)
           for v in RADARR_URL RADARR_PUBLIC_URL DRY_RUN INTERVAL_MINUTES HEALTH_IGNORE STALL_MINUTES \
                    MASS_STALL_THRESHOLD OPENCODE_MODEL OPENCODE_BASE_URL LLM_ACTIONS AGENT_BUS_PORT BOT_ALERT_URL AGENT_BUS_TOKEN APPROVAL_NOTIFY_URLS APPROVAL_MODE \
-                   RADARR_API_KEY OPENCODE_API_KEY NOTIFY_URLS; do
+                   RADARR_API_KEY OPENCODE_API_KEY NOTIFY_URLS \
+                   ANNOUNCE_WEBHOOK_URL ANNOUNCE_SECONDS ANNOUNCE_MAX_AGE_HOURS ANNOUNCE_NAME; do
             if [ -n "${!v}" ]; then printf '%s=%s\n' "$v" "${!v}" >> stage/agent.env; fi
           done
           publish=""
