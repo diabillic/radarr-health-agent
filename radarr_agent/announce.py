@@ -1,5 +1,5 @@
-"""#announce posts: the instance's grabs, imports, upgrades, failures and added titles, in Notifiarr's
-layout plus the size and the file's media info (video, audio and subtitle languages).
+"""#announce posts: the instance's grabs, imports, upgrades, failures and added titles, with the size
+and the file's media info (video, audio and subtitle languages).
 
 One Discord message per download: posted on grab, edited as it imports, upgrades or fails. A View is
 what a message shows, built only from an allow-list of history fields: history records also carry

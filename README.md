@@ -51,9 +51,9 @@ files, or run `RefreshMonitoredDownloads` / `ImportListSync` / `CheckHealth`. Of
 
 ## #announce posts
 
-With `ANNOUNCE_WEBHOOK_URL` set, the agent posts Radarr's activity to a Discord channel, in place of
-Notifiarr. It reads Radarr's history every `ANNOUNCE_SECONDS` (60) on its own thread, so posts are at
-most a minute late, and nothing in Radarr needs configuring.
+With `ANNOUNCE_WEBHOOK_URL` set, the agent posts Radarr's activity to a Discord channel. It reads
+Radarr's history every `ANNOUNCE_SECONDS` (60) on its own thread, so posts are at most a minute late,
+and nothing in Radarr needs configuring.
 
 - **One message per download.** It's posted on grab ("Grabbed", yellow), then edited as the download
   moves on:
@@ -62,7 +62,7 @@ most a minute late, and nothing in Radarr needs configuring.
   - "Download failed" (red) when it fails, with the reason.
 - **New movies** get a "New movie added" post (purple) once the movie has a file: one added from a
   list with no file yet is announced when the file lands.
-- **What a post shows:** the layout follows Notifiarr's: Size and Quality, then the file's media info
+- **What a post shows:** Size and Quality, then the file's media info
   (Video: codec, bit depth and HDR; Audio: languages, codec and channels; Subtitles: languages), then
   Studio, Runtime and the overview, the poster and the fanart. A grab shows the audio languages parsed
   from the release; the rest of the media info is added when the file imports. The title links to the
@@ -81,10 +81,9 @@ most a minute late, and nothing in Radarr needs configuring.
     Discord's reason.
 - **Its state** lives in `announce.json` beside `state.json`.
 
-To replace Notifiarr:
+To set it up:
 1. Create a webhook in the channel (Channel settings → Integrations → Webhooks).
 2. Set it as the `ANNOUNCE_WEBHOOK_URL` secret and redeploy.
-3. Once the posts look right, delete the Notifiarr connection in Radarr (Settings → Connect).
 
 ## Deployment
 
