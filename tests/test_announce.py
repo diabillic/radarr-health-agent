@@ -777,26 +777,25 @@ UHD_FILE = {"id": 56, "relativePath": "Movie (2024).mp4",
 
 def test_media_from_a_file():
     from radarr_agent.announce import media_from_files
-    assert media_from_files([ANIME_FILE]) == {"video": "x264 · 8-bit", "audio_codec": "AAC 2.0",
+    assert media_from_files([ANIME_FILE]) == {"audio_codec": "AAC 2.0",
                                               "audio_langs": ["Japanese"], "subtitles": ["Arabic", "English"]}
-    assert media_from_files([UHD_FILE]) == {"video": "x265 · 10-bit · DV HDR10",
-                                            "audio_codec": "TrueHD Atmos 7.1", "audio_langs": ["English", "French"],
+    assert media_from_files([UHD_FILE]) == {"audio_codec": "TrueHD Atmos 7.1", "audio_langs": ["English", "French"],
                                             "subtitles": ["English", "Spanish", "XYZ"]}
     assert media_from_files([]) == {}
 
 
 def test_media_fields_render_after_import():
     view = view_from("sonarr", IMPORT)
-    for k, v in {"video": "x264 · 8-bit", "audio_codec": "AAC 2.0", "audio_langs": ["Japanese"],
+    for k, v in {"audio_codec": "AAC 2.0", "audio_langs": ["Japanese"],
                  "subtitles": ["Arabic", "English"]}.items():
         setattr(view, k, v)
     e = embed(view)
     names = [f["name"] for f in e["fields"]]
-    assert names[names.index("Size"):names.index("Size") + 5] == ["Size", "Quality", "Video", "Audio", "Subtitles"]
-    assert "Container" not in names
+    assert names[names.index("Size"):names.index("Size") + 4] == ["Size", "Quality", "Audio", "Subtitles"]
+    assert "Container" not in names and "Video" not in names
     f = fields(e)
-    assert (f["Video"], f["Audio"], f["Subtitles"]) == ("x264 · 8-bit", "Japanese · AAC 2.0", "Arabic, English")
-    assert all(x["inline"] for x in e["fields"] if x["name"] in ("Size", "Quality", "Video", "Audio", "Subtitles"))
+    assert (f["Audio"], f["Subtitles"]) == ("Japanese · AAC 2.0", "Arabic, English")
+    assert all(x["inline"] for x in e["fields"] if x["name"] in ("Size", "Quality", "Audio", "Subtitles"))
     view.subtitles = [f"L{i}" for i in range(12)]
     assert fields(embed(view))["Subtitles"] == "L0, L1, L2, L3, L4, L5, L6, L7 +4 more"
 
@@ -809,8 +808,8 @@ def test_import_reads_the_files_media_info(world):
     world.client.records += [rec(12, "downloadFolderImported", 2, dl="p", episode=ep(1), fileId=55)]
     world.announcer.poll(T0 + 120)
     f = fields(world.hook.edits[-1][1]["embeds"][0])
-    assert (f["Video"], f["Audio"], f["Subtitles"]) == ("x264 · 8-bit", "Japanese · AAC 2.0", "Arabic, English")
-    assert "Container" not in f
+    assert (f["Audio"], f["Subtitles"]) == ("Japanese · AAC 2.0", "Arabic, English")
+    assert "Container" not in f and "Video" not in f
     world.client.records += [rec(13, "downloadFolderImported", 3, dl="p", episode=ep(2), fileId=56)]
     world.announcer.poll(T0 + 180)  # a pack's next file adds its subtitles
     assert fields(world.hook.edits[-1][1]["embeds"][0])["Subtitles"] == "Arabic, English, Portuguese"
@@ -823,7 +822,7 @@ def test_unreadable_media_info_still_posts(world):
     world.client.records.append(rec(11, "downloadFolderImported", 1, dl="q", episode=ep(1), fileId=55))
     world.announcer.poll(T0 + 60)
     f = fields(world.hook.posts[0][1]["embeds"][0])
-    assert "Video" not in f and author(world.hook.posts[0][1]) == "New episode available"
+    assert "Subtitles" not in f and author(world.hook.posts[0][1]) == "New episode available"
 
 
 def test_pack_and_import_show_the_network():

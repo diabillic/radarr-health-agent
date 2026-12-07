@@ -1,5 +1,5 @@
 """#announce posts: the instance's grabs, imports, upgrades, failures and added titles, with the size
-and the file's media info (video, audio and subtitle languages).
+and the file's media info (audio and subtitle languages).
 
 One Discord message per download: posted on grab, edited as it imports, upgrades or fails. A View is
 what a message shows, built only from an allow-list of history fields: history records also carry
@@ -57,8 +57,7 @@ class View:
     size: int = 0
     quality: str = ""
     old_quality: str = ""
-    video: str = ""  # "x265 · 10-bit · HDR10": from the imported file
-    audio_codec: str = ""  # "AAC 2.0"
+    audio_codec: str = ""  # "AAC 2.0": from the imported file
     audio_langs: list[str] = field(default_factory=list)  # parsed from the release on grab, the file's on import
     subtitles: list[str] = field(default_factory=list)
     overview: str = ""  # the series' or the movie's
@@ -194,13 +193,10 @@ def _channels(value: Any) -> str:
 
 
 def media_from_files(files: list[dict]) -> dict:
-    """Video and audio from the first file; languages from all of them (a pack's files)."""
+    """The audio codec from the first file; languages from all of them (a pack's files)."""
     if not files:
         return {}
     info = files[0].get("mediaInfo") or {}
-    depth = _int(info.get("videoBitDepth"))
-    video = " · ".join(x for x in (str(info.get("videoCodec") or ""), f"{depth}-bit" if depth else "",
-                                   str(info.get("videoDynamicRangeType") or "")) if x)
     audio = " ".join(x for x in (str(info.get("audioCodec") or ""), _channels(info.get("audioChannels"))) if x)
     langs: list[str] = []
     subs: list[str] = []
@@ -208,7 +204,7 @@ def media_from_files(files: list[dict]) -> dict:
         mi = f.get("mediaInfo") or {}
         langs += [n for n in language_names(mi.get("audioLanguages")) if n not in langs]
         subs += [n for n in language_names(mi.get("subtitles")) if n not in subs]
-    return {"video": video, "audio_codec": audio, "audio_langs": langs, "subtitles": subs}
+    return {"audio_codec": audio, "audio_langs": langs, "subtitles": subs}
 
 
 def _list_langs(names: list[str]) -> str:
@@ -293,7 +289,6 @@ def render(view: View, name: str, avatar: str, public_url: str) -> dict:
         add("Size", human_size(view.size), True)
     quality = f"{view.old_quality} → {view.quality}" if stage == "upgraded" and view.old_quality else view.quality
     add("Quality", quality, True)
-    add("Video", view.video, True)
     add("Audio", " · ".join(x for x in (_list_langs(view.audio_langs), view.audio_codec) if x), True)
     add("Subtitles", _list_langs(view.subtitles), True)
     if stage == "failed":
@@ -610,7 +605,7 @@ class Announcer:
             view.quality = _quality(first) or view.quality
             media = media_from_files(self._media(run_))
             if media:
-                had_file = bool(view.video or view.audio_codec)  # a pack's earlier file: add to its languages
+                had_file = bool(view.audio_codec or view.subtitles)  # a pack's earlier file: add to its languages
                 for key in ("audio_langs", "subtitles"):
                     old = getattr(view, key) if had_file else []
                     media[key] = old + [n for n in media[key] if n not in old]
