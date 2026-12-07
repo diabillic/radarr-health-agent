@@ -94,16 +94,17 @@ def run_cycle(cfg: Config, radarr: Radarr, state: State, notifier: Notifier, run
 
 def make_announcer(cfg: Config, client) -> announce.Announcer:
     """The #announce poster: its own state file beside state.json, alerts through NOTIFY_URLS."""
-    name = cfg.announce_name or announce.default_name(AGENT_NAME)
+    name = cfg.announce_name or announce.BOT_NAME
+    source = announce.default_name(AGENT_NAME)  # alerts say which agent they're from
     outbox = Outbox(cfg.notify_urls)
 
     def alert(level: str, text: str) -> None:
-        outbox.send(Message(title=text, level=level, author=f"{name} #announce"))
+        outbox.send(Message(title=text, level=level, author=f"{source} #announce"))
 
     path = os.path.join(os.path.dirname(cfg.state_path) or ".", "announce.json")
     public = cfg.radarr_public_url.rstrip("/")  # links only to what a browser can open
-    return announce.Announcer(client, "radarr", announce.Webhook(cfg.announce_webhook_url), path, name, AVATAR,
-                              public, cfg.announce_max_age_hours, alert)
+    return announce.Announcer(client, "radarr", announce.Webhook(cfg.announce_webhook_url), path, name,
+                              announce.BOT_AVATAR, public, cfg.announce_max_age_hours, alert, icon=AVATAR)
 
 
 def main() -> None:

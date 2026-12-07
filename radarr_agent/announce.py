@@ -77,6 +77,10 @@ class View:
         return asdict(self)
 
 
+BOT_NAME = "Release Bot"  # who every #announce post comes from
+BOT_AVATAR = "https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Tux.svg/250px-Tux.svg.png"  # Tux
+
+
 def default_name(agent: str) -> str:
     return NAMES.get(agent) or agent.removesuffix("-agent").replace("-", " ").title()
 
@@ -252,8 +256,9 @@ def _complete(view: View) -> bool:
     return not ids or ids <= set(view.imported)
 
 
-def render(view: View, name: str, avatar: str, public_url: str) -> dict:
-    """The webhook payload for a View: one embed, posted under `name` with `avatar`."""
+def render(view: View, name: str, avatar: str, public_url: str, icon: str = "") -> dict:
+    """The webhook payload for a View: one embed, posted under `name` with `avatar`; `icon` (else the avatar)
+    sits beside the event line, so the app a post came from stays visible."""
     sonarr = view.flavour == "sonarr"
     noun, thing = ("episode", "series") if sonarr else ("movie", "movie")
     stage = view.stage
@@ -304,8 +309,8 @@ def render(view: View, name: str, avatar: str, public_url: str) -> dict:
         add("Overview", view.overview)
 
     e: dict = {"author": {"name": label}, "title": _cut(title, 256), "color": colour, "fields": out}
-    if avatar:
-        e["author"]["icon_url"] = avatar
+    if icon or avatar:
+        e["author"]["icon_url"] = icon or avatar
     if public_url and view.slug:
         e["url"] = f"{public_url.rstrip('/')}/{'series' if sonarr else 'movie'}/{view.slug}"
     if partial:
@@ -405,9 +410,9 @@ class Announcer:
     """Reads the instance's history and keeps #announce in step: one message per download."""
 
     def __init__(self, client: Any, flavour: str, webhook: Any, path: str, name: str, avatar: str, public_url: str,
-                 max_age_hours: int = 24, alert: Callable[[str, str], None] | None = None):
+                 max_age_hours: int = 24, alert: Callable[[str, str], None] | None = None, icon: str = ""):
         self.client, self.flavour, self.webhook, self.path = client, flavour, webhook, path
-        self.name, self.avatar, self.public_url = name, avatar, public_url
+        self.name, self.avatar, self.public_url, self.icon = name, avatar, public_url, icon
         self.max_age = max(1, max_age_hours) * 3600  # 0 or less would silently turn posts off
         self.alert = alert or (lambda level, text: None)
         self.failures, self.alerted, self.gone_alerted, self.rejected_alerted = 0, False, False, False
@@ -615,7 +620,7 @@ class Announcer:
         else:
             view.stage = "failed"
             view.failure = scrub(str((first.get("data") or {}).get("message") or ""))
-        payload = render(view, self.name, self.avatar, self.public_url)
+        payload = render(view, self.name, self.avatar, self.public_url, self.icon)
         if entry:
             try:
                 self.webhook.edit(entry["id"], payload)
@@ -678,7 +683,7 @@ class Announcer:
             if due:
                 try:
                     self.webhook.post(render(view_from_item(self.flavour, item), self.name, self.avatar,
-                                             self.public_url))
+                                             self.public_url, self.icon))
                     posted += 1
                 except AnnounceError as exc:
                     if exc.kind == "failed":

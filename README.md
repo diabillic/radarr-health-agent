@@ -175,7 +175,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `DRY_RUN` | optional | `true` (default) logs what it would do; set `false` once you trust it. |
 | `LLM_ACTIONS` | optional | `false` (default). `true` lets the model remove/blocklist queue items, import files and run safe commands. |
 | `INTERVAL_MINUTES`, `STALL_MINUTES`, `MASS_STALL_THRESHOLD`, `HEALTH_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | optional | Overrides; see `.env.example` for defaults. |
-| `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h, at least 1), and the name posts appear under (default "Radarr"). |
+| `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h, at least 1), and the name posts appear under (default "Release Bot", with a Tux avatar; the event line keeps the app's icon). |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow
 (Actions → test-and-deploy → Run workflow).

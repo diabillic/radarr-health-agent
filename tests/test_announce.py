@@ -866,3 +866,30 @@ def test_radarr_movie_without_file_waits(world):
     world.client.items[-1] = dict(MOVIE, id=2, added=at(0), hasFile=True)
     assert world.announcer.check_library(T0 + 1200) == 1
     assert author(world.hook.posts[0][1]) == "New movie added"
+
+
+# --- Release Bot ---
+
+def test_posts_as_release_bot_with_the_apps_icon_beside_the_event():
+    from radarr_agent.announce import BOT_AVATAR, BOT_NAME
+    assert (BOT_NAME, BOT_AVATAR) == ("Release Bot", "https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Tux.svg/250px-Tux.svg.png")
+    payload = render(view_from("sonarr", GRAB), BOT_NAME, BOT_AVATAR, PUBLIC, icon=AVATAR)
+    assert payload["username"] == "Release Bot" and payload["avatar_url"] == BOT_AVATAR
+    assert payload["embeds"][0]["author"] == {"name": "Grabbed", "icon_url": AVATAR}
+
+
+def test_announcer_posts_as_the_bot_with_the_apps_icon(world):
+    tux = "https://example.invalid/tux.png"
+    world.announcer = Announcer(world.client, "sonarr", world.hook, world.path, "Release Bot", tux, PUBLIC, 24,
+                                icon=AVATAR)
+    started(world, 10)
+    world.client.records.append(rec(11, "grabbed", 1, episode=ep(1)))
+    world.announcer.poll(T0 + 60)
+    world.client.items = [dict(SERIES, id=1)]
+    world.announcer.check_library(T0 + 60)
+    world.client.items.append(dict(SERIES, id=2, added=at(1)))
+    world.announcer.check_library(T0 + 120)
+    for _, p in world.hook.posts:
+        assert (p["username"], p["avatar_url"], p["embeds"][0]["author"]["icon_url"]) == ("Release Bot", tux, AVATAR)
+    assert len(world.hook.posts) == 2
+
