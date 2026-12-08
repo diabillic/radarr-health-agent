@@ -47,6 +47,8 @@ class Config:
 
     # Import lists
     trakt_retry_hours: int = 6
+    # Original languages a list may add (languages.py); empty = no check
+    list_languages: list[str] = field(default_factory=lambda: ["English", "Japanese"])
 
     # LLM diagnosis via OpenCode Go (OpenAI-compatible Chat Completions)
     opencode_api_key: str = ""
@@ -99,6 +101,8 @@ class Config:
             mass_stall_threshold=_int("MASS_STALL_THRESHOLD", 3),
             remove_rejected=_bool("REMOVE_REJECTED", True),
             trakt_retry_hours=_int("TRAKT_RETRY_HOURS", 6),
+            list_languages=[] if os.environ.get("LIST_LANGUAGES", "").strip().lower() == "off"
+            else _list("LIST_LANGUAGES", "English,Japanese"),
             opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip(),
             opencode_model=os.environ.get("OPENCODE_MODEL", "").strip() or "glm-5.3",
             opencode_base_url=os.environ.get("OPENCODE_BASE_URL", "").strip() or "https://opencode.ai/inference/go/openai/v1",

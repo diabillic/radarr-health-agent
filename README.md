@@ -18,6 +18,7 @@ way. It runs as a Docker container, deployed by GitHub Actions from a self-hoste
 | Stalled download | `sizeleft` unchanged for `STALL_MINUTES` | Remove + blocklist + search again |
 | Many stalls at once / download client health warning | ≥ `MASS_STALL_THRESHOLD` stalled, or `DownloadClient*` health issue | **No blocklisting** (SABnzbd is probably paused or out of disk); escalate |
 | Other health warnings/errors | `/api/v3/health` | Notify + escalate (`HEALTH_IGNORE` filters noise) |
+| An import list adds a movie in an unwanted language | TMDb original language not in `LIST_LANGUAGES` (English, Japanese), movie on an import list and added after the check first ran | Cancel its download (removed from the client), delete it with its files and an import-list exclusion. The first removal is reported; later ones are logged. More than 5 at once: nothing removed, alert instead. Movies added by hand are never touched. `LIST_LANGUAGES=off` disables it. |
 
 Queue records are grouped by `downloadId`, so a download listed more than once (a collection pack
 mapped to several movies) is acted on once.
@@ -174,7 +175,7 @@ required value is missing. Every setting is also documented in `.env.example`.
 | `RADARR_PUBLIC_URL` | optional | URL you open in a browser, used for links in notifications. Defaults to `RADARR_URL`. |
 | `DRY_RUN` | optional | `true` (default) logs what it would do; set `false` once you trust it. |
 | `LLM_ACTIONS` | optional | `false` (default). `true` lets the model remove/blocklist queue items, import files and run safe commands. |
-| `INTERVAL_MINUTES`, `STALL_MINUTES`, `MASS_STALL_THRESHOLD`, `HEALTH_IGNORE`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | optional | Overrides; see `.env.example` for defaults. |
+| `INTERVAL_MINUTES`, `STALL_MINUTES`, `MASS_STALL_THRESHOLD`, `HEALTH_IGNORE`, `LIST_LANGUAGES`, `OPENCODE_MODEL`, `OPENCODE_BASE_URL` | optional | Overrides; see `.env.example` for defaults. |
 | `ANNOUNCE_SECONDS`, `ANNOUNCE_MAX_AGE_HOURS`, `ANNOUNCE_NAME` | optional | #announce posts: how often history is read (60, at least 30), how far back to catch up (24 h, at least 1), and the name posts appear under (default "Release Bot", with a Tux avatar; the event line keeps the app's icon). |
 
 Changing a variable or secret takes effect on the next deploy: re-run the workflow

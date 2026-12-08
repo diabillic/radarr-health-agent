@@ -17,6 +17,7 @@ from .config import Config
 from .escalate import _build_tools, escalate
 from .findings import Finding
 from .importlists import HEALTH_SOURCE, check_import_lists
+from .languages import check_list_languages
 from .notice import AGENT_NAME, AVATAR, Message, Outbox
 from .notify import Notifier
 from .queue import check_queue
@@ -59,7 +60,8 @@ def bus_tools(cfg: Config, runtime: Runtime) -> list[BusTool]:
     ]
 
 
-def run_cycle(cfg: Config, radarr: Radarr, state: State, notifier: Notifier, runtime: Runtime | None = None) -> list[Finding]:
+def run_cycle(cfg: Config, radarr: Radarr, state: State, notifier: Notifier, runtime: Runtime | None = None,
+              report=lambda msg: None) -> list[Finding]:
     now = datetime.now(timezone.utc)
     try:
         radarr.status()
@@ -79,6 +81,11 @@ def run_cycle(cfg: Config, radarr: Radarr, state: State, notifier: Notifier, run
         except (requests.RequestException, RadarrError) as exc:
             log.exception("%s check failed", name)
             findings.append(Finding(f"check:{name}", f"The {name} check failed: {exc}", "error"))
+    try:
+        findings += check_list_languages(radarr, state, cfg, now, report)
+    except (requests.RequestException, RadarrError) as exc:
+        log.exception("list language check failed")
+        findings.append(Finding("check:list languages", f"The list language check failed: {exc}", "error"))
 
     try:
         diagnosis = escalate(radarr, state, cfg, findings)
@@ -119,6 +126,7 @@ def main() -> None:
     notifier = Notifier(cfg.notify_urls, cfg.renotify_hours, state, cfg.dry_run, cfg.bot_alert_url, cfg.bus_token)
     runtime = Runtime("radarr", revision=_revision())
     approvals = Approvals("radarr", cfg.approval_urls, mode=cfg.approval_mode)
+    reporter = Outbox(cfg.notify_urls).send  # one-off notices (the first list-language removal)
     health.reset()
     if cfg.bus_token and cfg.bus_port and not args.once:
         serve_mcp("0.0.0.0", cfg.bus_port, cfg.bus_token, bus_tools(cfg, runtime), "radarr-agent", approvals)
@@ -131,15 +139,17 @@ def main() -> None:
                          name="announce", daemon=True).start()
         log.info("Posting to #announce as %s every %ss", announcer.name, cfg.announce_seconds)
     log.info(
-        "Starting: radarr=%s dry_run=%s escalation=%s llm_actions=%s bus=%s approvals=%s/%s bot_alerts=%s interval=%smin",
+        "Starting: radarr=%s dry_run=%s escalation=%s llm_actions=%s bus=%s approvals=%s/%s bot_alerts=%s interval=%smin "
+        "list_languages=%s",
         cfg.radarr_url, cfg.dry_run, cfg.escalation_enabled, cfg.llm_actions,
         bool(cfg.bus_token), approvals.enabled, approvals.mode, bool(cfg.bot_alert_url), cfg.interval_minutes,
+        ",".join(cfg.list_languages) or "off",
     )
 
     while True:
         health.beat("checks", cfg.interval_minutes * 60 + CYCLE_GRACE)
         try:
-            findings = run_cycle(cfg, radarr, state, notifier, runtime)
+            findings = run_cycle(cfg, radarr, state, notifier, runtime, report=reporter)
             log.info("Cycle done: %d finding(s)", len(findings))
         except Exception:  # keep the daemon alive; next cycle may succeed
             log.exception("Cycle crashed")

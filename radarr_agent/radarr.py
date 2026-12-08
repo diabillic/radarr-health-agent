@@ -172,6 +172,17 @@ class Radarr:
             },
         )
 
+    def import_list_movies(self) -> list[dict]:
+        """What the import lists hold now (Radarr's cache), each with the ids of the lists it's on."""
+        return self._req("GET", "/importlist/movie", params={"includeRecommendations": "false"}) or []
+
+    def delete_movie(self, movie_id: int, *, delete_files: bool, add_exclusion: bool) -> None:
+        movie_id = _require_int_id(movie_id, "movie_id")
+        self._req("DELETE", f"/movie/{movie_id}", params={
+            "deleteFiles": str(_require_bool(delete_files, "delete_files")).lower(),
+            "addImportExclusion": str(_require_bool(add_exclusion, "add_exclusion")).lower(),
+        })
+
     def manual_import(self, files: list[dict], import_mode: str = "auto") -> dict:
         return self.command("ManualImport", files=files, importMode=import_mode)
 

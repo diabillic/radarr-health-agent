@@ -58,6 +58,7 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           INTERVAL_MINUTES: ${{ vars.INTERVAL_MINUTES }}
           HEALTH_IGNORE: ${{ vars.HEALTH_IGNORE }}
+          LIST_LANGUAGES: ${{ vars.LIST_LANGUAGES }}
           STALL_MINUTES: ${{ vars.STALL_MINUTES }}
           MASS_STALL_THRESHOLD: ${{ vars.MASS_STALL_THRESHOLD }}
           OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
@@ -83,7 +84,7 @@ jobs:
           mkdir -p stage/context
           cp -r radarr_agent requirements.txt Dockerfile .dockerignore stage/context/
           (umask 077; : > stage/agent.env)
-          for v in RADARR_URL RADARR_PUBLIC_URL DRY_RUN INTERVAL_MINUTES HEALTH_IGNORE STALL_MINUTES \
+          for v in RADARR_URL RADARR_PUBLIC_URL DRY_RUN INTERVAL_MINUTES HEALTH_IGNORE LIST_LANGUAGES STALL_MINUTES \
                    MASS_STALL_THRESHOLD OPENCODE_MODEL OPENCODE_BASE_URL LLM_ACTIONS AGENT_BUS_PORT BOT_ALERT_URL AGENT_BUS_TOKEN APPROVAL_NOTIFY_URLS APPROVAL_MODE \
                    RADARR_API_KEY OPENCODE_API_KEY NOTIFY_URLS \
                    ANNOUNCE_WEBHOOK_URL ANNOUNCE_SECONDS ANNOUNCE_MAX_AGE_HOURS ANNOUNCE_NAME; do
