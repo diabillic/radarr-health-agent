@@ -870,11 +870,12 @@ def test_radarr_movie_without_file_waits(world):
 
 # --- Release Bot ---
 
-def test_posts_as_release_bot_with_the_apps_icon_beside_the_event():
-    from radarr_agent.announce import BOT_AVATAR, BOT_NAME
-    assert (BOT_NAME, BOT_AVATAR) == ("Release Bot", "https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Tux.svg/250px-Tux.svg.png")
-    payload = render(view_from("sonarr", GRAB), BOT_NAME, BOT_AVATAR, PUBLIC, icon=AVATAR)
-    assert payload["username"] == "Release Bot" and payload["avatar_url"] == BOT_AVATAR
+def test_posts_as_release_bot_with_the_apps_icon_as_avatar_and_beside_the_event():
+    from radarr_agent import announce
+    from radarr_agent.announce import BOT_NAME
+    assert BOT_NAME == "Release Bot" and not hasattr(announce, "BOT_AVATAR")  # no Tux: each app's own icon
+    payload = render(view_from("sonarr", GRAB), BOT_NAME, AVATAR, PUBLIC, icon=AVATAR)
+    assert payload["username"] == "Release Bot" and payload["avatar_url"] == AVATAR
     assert payload["embeds"][0]["author"] == {"name": "Grabbed", "icon_url": AVATAR}
 
 

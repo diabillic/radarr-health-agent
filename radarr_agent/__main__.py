@@ -111,7 +111,7 @@ def make_announcer(cfg: Config, client) -> announce.Announcer:
     path = os.path.join(os.path.dirname(cfg.state_path) or ".", "announce.json")
     public = cfg.radarr_public_url.rstrip("/")  # links only to what a browser can open
     return announce.Announcer(client, "radarr", announce.Webhook(cfg.announce_webhook_url), path, name,
-                              announce.BOT_AVATAR, public, cfg.announce_max_age_hours, alert, icon=AVATAR)
+                              AVATAR, public, cfg.announce_max_age_hours, alert, icon=AVATAR)
 
 
 def main() -> None:

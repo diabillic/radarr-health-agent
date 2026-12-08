@@ -872,9 +872,8 @@ def test_make_announcer(tmp_path, monkeypatch):
                  announce_webhook_url=HOOK)
     a = make_announcer(cfg, client=object())
     assert (a.flavour, a.name, a.public_url, a.max_age) == ("radarr", "Release Bot", "", 24 * 3600)
-    from radarr_agent import announce as _announce
     from radarr_agent.notice import AVATAR as _icon
-    assert a.avatar == _announce.BOT_AVATAR and a.icon == _icon
+    assert a.avatar == _icon and a.icon == _icon  # posts show the app's icon, not Tux
     assert a.path == str(tmp_path / "announce.json") and a.webhook.url == HOOK
     cfg.radarr_public_url, cfg.announce_name = "https://media.example.invalid/", "Shows"
     a = make_announcer(cfg, client=object())

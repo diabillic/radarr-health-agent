@@ -78,7 +78,6 @@ class View:
 
 
 BOT_NAME = "Release Bot"  # who every #announce post comes from
-BOT_AVATAR = "https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/Tux.svg/250px-Tux.svg.png"  # Tux
 
 
 def default_name(agent: str) -> str:
